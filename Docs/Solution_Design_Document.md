@@ -16,22 +16,24 @@
 | `src/ingest.py` — `load_done` | Complete |
 | `src/ingest.py` — `pull_search_pages` | In progress |
 | `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Not started |
+| Business calendar ingestion | Not started |
 | Full Bronze pull | Not run |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
 | `02_bronzeToSilver.ipynb` | Not started |
 | Gold design and ERD | Not started |
 | SQL views and analysis | Not started |
 | `05_analytics.ipynb` | Not started |
-| Business calendar API | Not released by instructor |
 
 ---
 
 # 1 — Data Summary
 
-## 1.1 Source and endpoints
+## 1.1 Sources
 
-All data comes from one public API. A second source, the client's business calendar
-API, is covered in 1.9.
+Two sources. One public API for the nonprofit data, one supplied file for the client's
+business calendar.
+
+### ProPublica Nonprofit Explorer API
 
 | Item | Value |
 | --- | --- |
@@ -41,23 +43,25 @@ API, is covered in 1.9.
 | Format | JSON |
 | Rate limit | None published. We pause 0.3 s between calls by choice. |
 
-Two endpoints are used.
-
 **`/search.json`** — finds organizations. Parameters used: `state[id]` and `page`.
-Returns 25 organizations per page. Pages are zero-indexed. A search is capped at
-10,000 results overall, which Vermont sits comfortably under. The response echoes the
-filters back (`selected_state`, `selected_ntee`) and carries its own pagination
+Returns 25 organizations per page, zero-indexed, with a hard cap of 10,000 results per
+search. The response echoes its filters back and carries its own pagination
 bookkeeping (`total_results`, `num_pages`, `cur_page`, `page_offset`, `per_page`).
 
 Requesting a page past the end returns HTTP 200 with an empty `organizations` list,
 not an error. Paging therefore stops on `num_pages`, never on an exception.
 
-**`/organizations/{ein}.json`** — returns one organization's full profile plus its
-filing history. No parameters. This is the only endpoint that carries financial data;
-search results contain none.
+**`/organizations/{ein}.json`** — one organization's profile plus its filing history.
+No parameters. This is the only endpoint carrying financial data; search results have
+none, and the search response cannot tell you whether an organization has filed at all
+(`have_filings` is null on every record). The pull is therefore necessarily two-stage.
 
-There is no way to list organizations with their financials in one call, so the pull
-is necessarily two-stage: page the search for EINs, then call each EIN once.
+### Business calendar
+
+Supplied as a single CSV file, `business_calendar_from_hr.csv` (1.4 MB, 24 columns,
+10,233 lines), rather than through an API. No authentication and no paging, but it
+arrives uncleaned and needs substantially more work than an API response would — see
+1.6.
 
 ## 1.2 Raw response structure
 
@@ -69,13 +73,18 @@ list of 25 dicts, each with 14 keys (`ein`, `strein`, `name`, `sub_name`, `city`
 **Organization response** — a dict of 5 keys:
 
 - `organization` — 35 fields of profile and IRS codes
-- `filings_with_data` — list of filings that carry financial figures
-- `filings_without_data` — list of filings that exist but carry none
+- `filings_with_data` — filings carrying financial figures
+- `filings_without_data` — filings that exist but carry none
 - `data_source`, `api_version`
 
-Across a 31-organization sample, `filings_with_data` held 207 distinct columns
-between them. No single filing has anything near that: each IRS form type fills its
-own subset (see 1.4).
+Across a 31-organization sample, `filings_with_data` held 207 distinct columns between
+them. No single filing has anything near that: each IRS form type fills its own subset
+(see 1.4).
+
+**Calendar CSV** — one row per calendar date, 24 columns, covering 2000-07-01 to
+2028-06-30. Columns group into the date itself, where it falls in the client's fiscal
+year, whether the business is open, business-day counting, period/quarter/year-end
+markers, and the month-end close.
 
 ## 1.3 Scope and volume
 
@@ -88,22 +97,25 @@ Scope is **all of Vermont**, every organization, every available filing year.
 | API calls per full pull | 8,277 |
 | Filings with financial data (projected) | ~57,500 |
 | Filings without financial data (projected) | ~37,200 |
+| Calendar rows (after cleaning) | 10,224 |
 | Bronze size per pull | ~180 MB |
 | Wall time per pull at 0.3 s pacing | ~70 minutes |
 
 Projections scale a 31-organization sample (7.2 filings-with-data per organization,
 4.7 without). They will be replaced with actual counts after the first full pull.
+Note the brief's own estimate of ~32,000 filings came from a 90-organization sample
+averaging 4 filings each; our Vermont sample averages substantially more.
 
 **Usable year range: 2011–2024.** Before 2011 filings exist but carry no financial
 figures — the IRS digitised returns processed from roughly 2012 onward. In the sample,
 2010 had 15 filings without data and 1 with; 2011 flips to 15 with and 1 without. A
-handful of 2024–2025 filings are also without data, being filed but not yet processed.
+handful of 2024–2025 filings are also without data, filed but not yet processed.
 
 ## 1.4 Fields kept
 
 Full field-level detail is in `Docs/Silver_Data_Dictionary.pdf`. Summary:
 
-**From the organization profile (11 of 35 kept as core):** `ein`, `name`, `address`,
+**From the organization profile (11 of 35 as core):** `ein`, `name`, `address`,
 `city`, `state`, `zipcode`, `ntee_code`, `subsection_code`, `foundation_code`,
 `ruling_date`, `accounting_period`.
 
@@ -125,16 +137,16 @@ snapshot amounts, prefixed `bmf_` to prevent confusion with filing figures.
 | `id` | Identical to `ein` on all 31 |
 | `raw_ntee_code` | Identical to `ntee_code` on all 54 non-null |
 | `tax_prd_yr` | Derivable from `tax_prd`; 0 disagreements in 224 filings |
-| `pct_compnsatncurrofcr` | Constant per form type (`0.0` on all 990s, `-0.001` on all others). Carries no real value. |
+| `pct_compnsatncurrofcr` | Constant per form type (`0.0` on all 990s, `-0.001` on all others). Carries no real value — see note under Q5 in section 3. |
 | `careofname`, `sub_name` | Contain named individuals; no question requires them |
 
 **From filings — the shared core.** Only 11 columns exist on all three form types, and
 the four financial fields among them are populated on 100% of all 224 sample filings:
 `totrevenue`, `totfuncexpns`, `totassetsend`, `totliabend`, plus `ein`, `tax_prd`,
-`tax_prd_yr`, `formtype`, `pdf_url`, `updated`, and `pct_compnsatncurrofcr`.
+`tax_prd_yr`, `formtype`, `pdf_url`, `updated` and `pct_compnsatncurrofcr`.
 
-**Form-specific columns** are retained in subtype tables (see 2.2) rather than a
-single wide table where most cells would be empty by construction:
+**Form-specific columns** are retained in subtype tables (see 2.2) rather than a single
+wide table where most cells would be empty by construction:
 
 | Form type | Filings in sample | Columns it populates | Columns unique to it |
 | --- | --- | --- | --- |
@@ -144,6 +156,10 @@ single wide table where most cells would be empty by construction:
 
 A further 12 columns are shared by the 990 and 990-EZ only; all are public-support-test
 fields. The 990-PF shares nothing with either beyond the core 11.
+
+**From the calendar**, all 24 columns are kept. The file is small and every column is
+meaningful; the questions use `calendar_date`, `fiscal_year`, `fiscal_quarter`,
+`fiscal_period` and `fiscal_period_name`.
 
 ## 1.5 Statistical summary of numerical fields
 
@@ -184,12 +200,10 @@ the clearest example of why the outlier policy in 1.6 matters.
 
 ## 1.6 Cleaning methodology
 
-Seventeen data quirks were identified from the sample. Handling for each:
-
 ### Errors
 
-API failures are handled at ingestion, not in cleaning. The HTTP session retries
-429, 500, 502, 503 and 504 up to four times with exponential backoff, honouring any
+API failures are handled at ingestion, not in cleaning. The HTTP session retries 429,
+500, 502, 503 and 504 up to four times with exponential backoff, honouring any
 `Retry-After` header. A call that still fails is written to the ledger with its real
 status code and stops the run — a partial pull is never silently treated as complete.
 
@@ -220,7 +234,7 @@ in 2011 (periods `201111` and `201112`) when changing its fiscal year. Keying on
 year rather than the period would silently lose a filing.
 
 Bronze is append-only by design, so the same organization appears in every dated pull.
-Silver reads one pull folder at a time (see 2.6), so this produces no duplication.
+Silver reads one pull folder at a time (see 2.5), so this produces no duplication.
 
 ### Outliers
 
@@ -233,13 +247,12 @@ in charts, medians alongside means in aggregates, and ratio measures guarded aga
 near-zero denominators (the 40,904-month reserves case). Any measure that could divide
 by zero returns null rather than infinity.
 
-One genuine artefact is corrected: 21 of 40 sample 990-PF filings report
-`totliabend` as exactly `1`, which is a placeholder rather than one dollar of
-liabilities — with it in place, assets minus liabilities disagrees with the form's own
-reported net assets by exactly 1 on every affected row. These are normalised to 0,
-after which all 40 reconcile.
+One genuine artefact is corrected: 21 of 40 sample 990-PF filings report `totliabend`
+as exactly `1`, a placeholder rather than one dollar of liabilities — with it in place,
+assets minus liabilities disagrees with the form's own reported net assets by exactly 1
+on every affected row. These are normalised to 0, after which all 40 reconcile.
 
-### Standardisation
+### Standardisation — API data
 
 | Issue | Handling |
 | --- | --- |
@@ -251,6 +264,94 @@ after which all 40 reconcile.
 | Same measure typed differently per form (`unrelbusinccd` is `Y`/`N` text, `unrelbusincd` is `0`/`1`) | Normalised to boolean |
 | `address` in uppercase, `name` and `city` in title case | Left as-is; cased on display only |
 | ZIP+4 and 5-digit forms both present | Stored whole; first five used for grouping |
+
+### Cleaning the business calendar
+
+The calendar file needs more work than the API data. Every issue below was measured in
+the supplied file.
+
+**Structural rows to discard — 4 of 10,232:**
+
+| Line | Content |
+| --- | --- |
+| 3838, 10232 | Entirely blank rows |
+| 5481 | The header row repeated in the middle of the file |
+| 10233 | A footer note: `Last updated 6/12/2024 by Finance Ops - please do not edit` |
+
+Rows are therefore identified by whether `calendar_date` parses as a date, not by
+position. A naive `read_csv` would turn every column to text because of these rows.
+
+**Header:** `holiday_name ` carries a trailing space. All headers are stripped.
+
+**Five date formats in `calendar_date`:**
+
+| Format | Rows | Example |
+| --- | --- | --- |
+| `YYYY-MM-DD` | 10,195 | `2000-07-01` |
+| `M/D/YYYY` | 31 | `3/1/2023` |
+| `YYYY/MM/DD` | 1 | `2018/02/12` |
+| `YYYYMMDD` | 1 | `20260801` |
+
+`previous_business_day` and `next_business_day` additionally contain `M/D/YYYY` (24
+rows) and one `DD-Mon-YYYY` (`15-Dec-2023`). All three columns are parsed against the
+full set of formats rather than one.
+
+**Coverage after parsing all formats:** 2000-07-01 to 2028-06-30, which is 10,227
+expected days. **Three dates are genuinely absent** and no format change recovers
+them: `2019-08-15`, `2021-03-13`, `2025-06-02`. Any filing whose period end falls on
+one of these would fail to join. None do in the sample — all three are mid-month — but
+the Silver check in 1.7 verifies that no filing is orphaned by the join.
+
+**Four duplicate dates:** `2018-04-02`, `2020-12-31`, `2023-11-23`, `2026-01-15`.
+Three pairs are byte-identical. The fourth differs only by a trailing space in
+`day_of_week`, so after whitespace trimming all four are exact duplicates and
+deduplication is lossless.
+
+**Seven boolean columns, ten spellings between them:**
+
+| Column | Values present |
+| --- | --- |
+| `is_weekend` | `true` 2911, `false` 7283, `TRUE` 8, `FALSE` 23, `Yes` 1, `No` 1 |
+| `is_holiday` | `false` 9901, `true` 293, `FALSE` 31, `No` 1, `Y` 1 |
+| `is_business_day` | `true` 6990, `false` 3204, `TRUE` 23, `FALSE` 8, `Y` 1, `N` 1 |
+| `is_last_business_day_of_period` | `false` 9859, `true` 335, `FALSE` 30, `TRUE` 1, `N` 1, `1` 1 |
+| `is_last_business_day_of_quarter` | `false` 10083, `true` 111, `FALSE` 30, `TRUE` 1, `1` 1, `0` 1 |
+| `is_last_business_day_of_fiscal_year` | `false` 10167, `true` 27, `FALSE` 31, `Yes` 1, `0` 1 |
+| `is_close_deadline` | `false` 9861, `true` 333, `FALSE` 30, `TRUE` 1, `Yes` 1, `No` 1 |
+
+All are mapped to real booleans through one case-insensitive lookup covering
+`true/false`, `yes/no`, `y/n` and `1/0`. Anything outside that set raises rather than
+silently becoming false.
+
+**`day_of_week` — 15 spellings for 7 days:** `Thursday` and `thursday` and `WEDNESDAY`
+and `Fri` and `Tues` and `Wed`, plus one blank and one with a trailing space.
+Normalised by trimming, title-casing and expanding the three abbreviations. This column
+is also fully derivable from `calendar_date`, so the parsed date is treated as
+authoritative and the column recomputed — which fixes the blank for free.
+
+**`holiday_name` — 38 distinct values for roughly 12 holidays.** The variation is of
+four kinds:
+
+- **Misspellings:** `Chirstmas Day`, `Indepedence Day`, `Juneteeth`, `Memorial Dya`, `Thanksgving Day`
+- **Case:** `GOOD FRIDAY`, `labor day`
+- **Abbreviation and alternate naming:** `MLK Day` for `Martin Luther King Jr. Day`, `July 4th` for `Independence Day`, `Christmas` for `Christmas Day`, `Labour Day` for `Labor Day`
+- **Punctuation and spacing:** `Presidents Day` / `Presidents' Day` / `Presidents’ Day` (curly apostrophe), `Day after  Thanksgiving` and `Memorial  Day` with double spaces
+
+Plus two fake nulls: `N/A` (2 rows) and `none` (3 rows), which become real nulls.
+
+Normalised through an explicit mapping to a canonical name per holiday, with
+`(observed)` preserved as a distinct value since it marks a different date from the
+holiday itself. Two genuine one-off entries are kept as they are:
+`Closed - Hurricane Sandy` and `Closed - Carter day of mourning`.
+
+**`-` as a null placeholder** appears in `close_for_period` (3 rows) and
+`close_workday` (2 rows), alongside ordinary blanks. Both become null.
+
+**Types.** Every column arrives as text. `calendar_year`, `calendar_month`,
+`fiscal_year`, `fiscal_quarter`, `fiscal_period`, `day_of_week_number`,
+`business_day_of_period`, `business_day_index` and `close_workday` become integers;
+the three date columns become dates; the seven `is_` columns become booleans; the rest
+stay text.
 
 ## 1.7 Silver quality standards
 
@@ -267,12 +368,21 @@ propagating to Gold.
 8. Organization row count equals the manifest's EIN count for that pull.
 9. The sum of `records` across the pull's ledger rows equals `total_results`.
 10. Every row carries a non-null `pulled_at`.
+11. `calendar_date` is unique, and every date from 2000-07-01 to 2028-06-30 is present
+    except the three known gaps.
+12. Every `filing.tax_prd` matches a `calendar_date` — no filing is orphaned by the
+    calendar join.
 
-## 1.8 Other sources
+## 1.8 Combining the two sources
 
-One additional source: **the client's business calendar API**, not yet released by the
-instructor. It is required because Bastion Analytics does not run on a January–December
-year, and questions involving fiscal periods cannot be answered correctly without it.
+The nonprofit data alone cannot answer question 9, and would answer question 7
+incorrectly. Bastion Analytics runs a **July–June fiscal year**, so a filing whose
+period ends in June 2024 belongs to a different fiscal year than a calendar-year
+reading would suggest.
+
+**Only 52% of sample filings end in December.** The rest end in June (25%), and in
+September, October, April, May and November. Assigning a calendar year would misplace
+nearly half the data.
 
 No other external data is needed. The three code-to-meaning lookups (NTEE category,
 subsection, foundation type) are not available from the API in any form and will be
@@ -284,22 +394,18 @@ Codes observed in the sample, which the lookups must at minimum cover: subsectio
 ## 1.9 Business calendar join
 
 **Match field:** `filing.tax_prd`, converted from its raw `YYYYMM` integer to the last
-calendar day of that month, joined to `calendar_date` in the `/v1/days` endpoint.
+calendar day of that month, joined to `calendar_date` in the cleaned calendar table.
 
 Worked example: a filing with `tax_prd` `202406` becomes `2024-06-30`, which matches
-one `/v1/days` row and yields that date's `fiscal_year` and `fiscal_quarter`.
+one calendar row and yields `fiscal_year` 2024 and `fiscal_quarter` 4.
 
-**Calendar fields expected to be used:** `calendar_date` (join key), `fiscal_year`,
-`fiscal_quarter`, `fiscal_period`, `fiscal_period_name`. `is_business_day`,
-`is_holiday` and `holiday_name` will be ingested but are not expected to be needed —
+**Calendar fields used:** `calendar_date` (join key), `fiscal_year`, `fiscal_quarter`,
+`fiscal_period`, `fiscal_period_name`. The remaining columns — business-day counting,
+holidays, close deadlines — are ingested and cleaned but are not expected to be needed:
 a tax period end is a date in the calendar whether or not the office was open.
 
-**Why this matters quantitatively:** only 52% of sample filings end in December. The
-remainder end in June (25%), September, October, April, May and November. Assigning a
-calendar year would misplace nearly half the data.
-
-The calendar will be ingested by `01_Ingest.ipynb` like any other source, saved to
-Bronze, and its API key held in `.env`.
+The calendar covers fiscal years 2001 through 2028, which comfortably spans the
+2011–2024 range of usable filings.
 
 ---
 
@@ -310,10 +416,10 @@ Bronze, and its API key held in `.env`.
 ```mermaid
 flowchart TD
     API["ProPublica Nonprofit Explorer API<br/>search.json + organizations/{ein}.json"]
-    CAL["Business Calendar API<br/>/v1/days, /v1/periods"]
+    CAL["business_calendar_from_hr.csv<br/>supplied file, 24 columns, uncleaned"]
     API -->|01_Ingest.ipynb| BRONZE
     CAL -->|01_Ingest.ipynb| BRONZE
-    BRONZE["<b>Bronze</b> — local files<br/>raw JSON, one file per response<br/>dated pull folders, append-only"]
+    BRONZE["<b>Bronze</b> — local files<br/>raw JSON + the CSV byte-for-byte<br/>dated pull folders, append-only"]
     BRONZE -->|02_bronzeToSilver.ipynb| SILVER
     SILVER["<b>Silver</b> — local files<br/>cleaned, typed, near-3NF<br/>organization, filing, subtypes, lookups, calendar"]
     SILVER -->|03_silverToGold.ipynb| GOLD
@@ -329,6 +435,10 @@ Shared helpers live in `src/utils.py` (config, logging, ledger, HTTP session, at
 file writes) and `src/ingest.py` (the pull steps). Notebooks orchestrate; modules
 implement.
 
+The calendar CSV is copied into Bronze unchanged, so the same rule holds for both
+sources: Bronze is exactly what arrived, and all cleaning happens at Silver. Its
+ingestion is recorded in the ledger like any API call.
+
 `05_analytics.ipynb` reads from the SQL views only — never from the Gold files
 directly — so the charts exercise the same path an analyst would use.
 
@@ -337,9 +447,9 @@ directly — so the charts exercise the same path an analyst would use.
 Draft 1 of the Silver ERD was submitted 2026-12-03 as `Docs/01_silverDiagram.dbml`.
 
 **Model chosen: near-3NF.** The medallion pattern puts normalisation at Silver and
-denormalisation at Gold. Silver is meant to be a trustworthy version of the source
-that could support any downstream use, not only this brief's questions — so it mirrors
-the source's structure rather than any particular question's shape.
+denormalisation at Gold. Silver is meant to be a trustworthy version of the source that
+could support any downstream use, not only this brief's questions — so it mirrors the
+source's structure rather than any particular question's shape.
 
 **Core entities:**
 
@@ -353,15 +463,15 @@ the source's structure rather than any particular question's shape.
 `organization` → `filing` is one-to-many. Organizations with zero filings are retained.
 
 **Key choice.** `(ein, tax_prd)` is the natural key: one return per organization per
-period, verified across 224 sample filings. Silver keeps the real key so the data
-stays self-describing; Gold introduces surrogate keys.
+period, verified across 224 sample filings. Silver keeps the real key so the data stays
+self-describing; Gold introduces surrogate keys.
 
 **Known 3NF exception:** `zipcode` determines `city`, a transitive dependency. Left
 unnormalised deliberately — a ZIP-to-city table adds a join and answers no question.
 
-**Form-type subtypes.** Beyond the core 11 columns, each IRS form populates a
-different set, and the 990-PF shares nothing with the other two. A single `filing`
-table holding all 207 columns would be mostly empty by construction. Instead:
+**Form-type subtypes.** Beyond the core 11 columns, each IRS form populates a different
+set, and the 990-PF shares nothing with the other two. A single `filing` table holding
+all 207 columns would be mostly empty by construction. Instead:
 
 | Table | Holds | Projected rows |
 | --- | --- | --- |
@@ -388,9 +498,9 @@ questions need) surrounded by `dim_organization`, `dim_date`, `dim_form_type` an
 `dim_category`. Lookup meanings are folded into the dimensions so an analyst reaches
 any attribute in one join.
 
-A clustered columnstore index on `fact_filing` is planned as the appropriate choice
-for an analytical fact table. At roughly 95,000 rows no measurable performance
-difference is expected, and this will be stated rather than claimed as a benefit.
+A clustered columnstore index on `fact_filing` is planned as the appropriate choice for
+an analytical fact table. At roughly 95,000 rows no measurable performance difference is
+expected, and this will be stated rather than claimed as a benefit.
 
 ## 2.4 Folder structure
 
@@ -398,6 +508,7 @@ difference is expected, and this will be stated rather than claimed as a benefit
 Project_1/
 ├── config/config.toml          non-secret settings
 ├── .env                        secrets (gitignored)
+├── .env.example                template, committed
 ├── src/
 │   ├── utils.py                config, logger, ledger, session, atomic writes
 │   └── ingest.py               pull steps
@@ -412,12 +523,13 @@ Project_1/
 │       └── 2026-12-09/         one folder per pull, never overwritten
 │           ├── search/         page_000.json … page_318.json
 │           ├── orgs/           org_030219309.json …
+│           ├── calendar/       business_calendar_from_hr.csv, copied unchanged
 │           └── manifest.json   what this pull did, and whether it completed
 ├── Silver/
 ├── Gold/
 ├── logs/
 │   ├── ingest_2026-12-09.log   human-readable run narrative
-│   └── ledger.jsonl            one row per API call, append-only
+│   └── ledger.jsonl            one row per operation, append-only
 └── Docs/
     ├── Solution_Design_Document.md
     ├── 01_silverDiagram.dbml
@@ -449,9 +561,12 @@ it, a completed earlier pull would make a new, empty folder appear finished.
 resumed into its original folder rather than started fresh.
 
 **Completeness.** `manifest.json` records what the pull attempted and achieved. Silver
-reads a named pull folder and refuses to run if its manifest reports an incomplete
-pull. Each Silver build therefore draws from exactly one snapshot — never a mixture of
-two dates.
+reads a named pull folder and refuses to run if its manifest reports an incomplete pull.
+Each Silver build therefore draws from exactly one snapshot — never a mixture of two
+dates.
+
+The calendar CSV is copied into each pull folder rather than referenced in place, so a
+snapshot stays self-contained and reproducible even if the file is later revised.
 
 ## 2.6 Audit logging
 
@@ -464,38 +579,70 @@ requested (kind and item), HTTP status, record count. It does not yet carry the
 operator, and no transformation log exists for the Silver, Gold or SQL-load stages.
 
 **Planned.** Extend the ledger schema with `actor` (from `cfg["run"]["performed_by"]`,
-which is already present in the config and currently unused), `input` and `output`
-paths, and `action`. The same `ledger()` helper serves all four stages, producing one
-append-only log across the whole pipeline. Bronze records every run, as the brief
-requires, including re-runs.
+already present in the config and currently unused), `input` and `output` paths, and
+`action`. The same `ledger()` helper serves all four stages, producing one append-only
+log across the whole pipeline. Bronze records every run, as the brief requires,
+including re-runs.
 
 ## 2.7 Idempotency
 
-Bronze is append-only: each run adds a dated pull. Every stage after it replaces what
-it wrote previously rather than appending, so running any notebook twice leaves the
-same result. This will be verified by running each notebook twice and comparing row
-counts, as the brief directs.
+Bronze is append-only: each run adds a dated pull. Every stage after it replaces what it
+wrote previously rather than appending, so running any notebook twice leaves the same
+result. This will be verified by running each notebook twice and comparing row counts,
+as the brief directs.
 
-Database portability is maintained by using SQLAlchemy with a single connection URL
-held in `.env`, and standard SQL, so retargeting from SQL Server to PostgreSQL is a
+Database portability is maintained by using SQLAlchemy with a single connection URL held
+in `.env`, and standard SQL, so retargeting from SQL Server to PostgreSQL is a
 configuration change.
 
 ---
 
 # 3 — Use Case
 
-## 3.1 Client questions
+## 3.1 The client
 
-*To be completed — the brief's nine questions need transcribing here verbatim.*
+A charitable foundation that makes grants to Vermont nonprofits. Before writing a
+cheque it wants to know whether an organization is financially sound: is it growing, is
+it running at a loss, does it hold reserves?
 
-## 3.2 Questions to be answered
+## 3.2 The client's questions
 
-The Gold layer and views must answer at least four. Selection and the view that
-answers each: *pending 3.1*.
+| # | Question |
+| --- | --- |
+| 1 | Which are the largest nonprofits by income and by assets, using each one's latest year? |
+| 2 | Which organizations grew or shrank the most over five years? |
+| 3 | Which organizations spent more than they took in for two or more years in a row? |
+| 4 | Where does the money come from (donations, fees for services, investments) in each category? |
+| 5 | Where is senior staff pay an unusually large share of spending? |
+| 6 | How many months of spending does each organization hold in reserve? |
+| 7 | What are the total income and total assets of the state's nonprofits each year, and how many organizations reported? |
+| 8 | Which organizations owe the most compared with what they own? |
+| 9 | Which of the foundation's fiscal years does each filing belong to, and how many organizations share the foundation's June year-end? |
 
-Scope supports real comparison on all axes the brief asks for: across time (14 years),
-across places (Vermont's towns), and across organizations (7,958, spanning three IRS
-form types and eleven NTEE categories).
+## 3.3 Questions to be answered
+
+The brief requires at least four. **Proposed set: 1, 3, 6 and 9**, pending confirmation.
+
+| # | Why chosen | View |
+| --- | --- | --- |
+| 1 | Uses only the four fields shared by all three form types, so every organization is in scope. Exercises "latest filing per organization" and the exclusion of organizations with no filings. | `vw_largest_by_latest_year` |
+| 3 | A per-organization time series with gap years handled — a different shape of problem from the rest, and the one most likely to be got subtly wrong. | `vw_consecutive_deficit_years` |
+| 6 | The headline financial-health measure, and the one the client's grant decision actually turns on. Needs the correct net-assets field per form type and a guard against near-zero expenses. | `vw_months_of_reserves` |
+| 9 | The only question requiring the business calendar, and therefore the one that justifies ingesting and cleaning it. Also the clearest demonstration that a calendar year would give the wrong answer. | `vw_filing_fiscal_year` |
+
+Together these cover four different shapes of analysis — ranking, time series, ratio,
+and a cross-source join — rather than four variations of the same query.
+
+**Not chosen, with reasons:** Q4 and Q5 work only on full 990 filings, which excludes
+44% of the sample's filings. Q5 additionally depends on `pct_compnsatncurrofcr`, which
+the sample shows is constant per form type and carries no real value, so it would have
+to be recomputed from raw compensation fields. Q2, Q7 and Q8 are all viable and Q7 is
+the strongest candidate for a fifth if time allows — it reuses the calendar work from
+Q9.
+
+**Scope supports real comparison** on every axis the brief asks for: across time (14
+years), across places (Vermont's towns), and across organizations (7,958, spanning
+three IRS form types and eleven NTEE categories).
 
 ---
 
@@ -504,3 +651,4 @@ form types and eleven NTEE categories).
 | Date | Change |
 | --- | --- |
 | 2026-12-09 | First version. |
+| 2026-12-09 | Business calendar changed from an API to a supplied CSV. Added its cleaning plan (1.6), revised 1.1, 1.8, 1.9, 2.1, 2.4, 2.5. Added the nine client questions and a proposed set of four (section 3). |
