@@ -1,0 +1,29 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# Pipeline data — large and regenerable from code + the API.
+# Bronze/sample/ IS tracked: it is the evidence behind the statistics in the SDD.
+Bronze/propublica/
+Silver/
+Gold/
+
+# Editor and tooling noise
+.vscode/
+.github/modernize/
+.idea/
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store

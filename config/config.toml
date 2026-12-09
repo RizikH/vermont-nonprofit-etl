@@ -1,0 +1,29 @@
+# config/config.toml  (no secrets in this file)
+
+[api]
+base_url = "https://projects.propublica.org/nonprofits/api/v2"
+search_path = "search.json"
+organization_path = "organizations"
+state = "VT"
+timeout_seconds = 30
+pause_seconds = 0.3
+max_retries = 4
+backoff_start_seconds = 2
+retry_status_codes = [429, 500, 502, 503, 504]
+
+[ingest]
+source_name = "propublica"
+split_by = "none"          # "none" or "ntee"
+on_rerun = "new_pull"      # "new_pull" or "skip_if_exists"
+max_orgs = 0               # 0 = pull everything
+
+[paths]
+bronze = "Bronze"
+silver = "Silver"
+gold = "Gold"
+logs = "logs"
+metadata = "metadata"
+sql = "sql"
+
+[run]
+performed_by = "Rizik Haddad"

@@ -1,0 +1,67 @@
+Table organization {
+  ein char(9) [pk]
+  name nvarchar(200) [not null]
+  city nvarchar(100)
+  state char(2)
+  zipcode varchar(10)
+  ntee_code varchar(10) [not null, ref: > ntee_category.ntee_code]
+  subsection_code smallint [not null, ref: > subsection.subsection_code]
+  foundation_code smallint [not null, ref: > foundation_type.foundation_code]
+  ruling_date date
+  accounting_period tinyint
+  pulled_at datetime2
+}
+
+Table filing {
+  ein char(9) [not null, ref: > organization.ein]
+  tax_prd date [not null, ref: > calendar.calendar_date]
+  formtype smallint [not null, ref: > form_type.formtype]
+  has_financial_data bit
+  pdf_url varchar(500)
+  totrevenue bigint
+  totfuncexpns bigint
+  totassetsend bigint
+  totliabend bigint
+  contributions bigint
+  program_revenue bigint
+  investment_income bigint
+  updated datetime2
+  pulled_at datetime2
+
+  indexes {
+    (ein, tax_prd) [pk]
+  }
+}
+
+Table form_type {
+  formtype smallint [pk]
+  form_name varchar(20)
+}
+
+Table ntee_category {
+  ntee_code varchar(10) [pk]
+  meaning nvarchar(100)
+}
+
+Table subsection {
+  subsection_code smallint [pk]
+  meaning nvarchar(100)
+}
+
+Table foundation_type {
+  foundation_code smallint [pk]
+  meaning nvarchar(100)
+}
+
+Table calendar {
+  calendar_date date [pk]
+  calendar_year smallint
+  calendar_month tinyint
+  fiscal_year smallint
+  fiscal_quarter tinyint
+  fiscal_period tinyint
+  fiscal_period_name varchar(30)
+  is_business_day bit
+  is_holiday bit
+  holiday_name varchar(100)
+}
