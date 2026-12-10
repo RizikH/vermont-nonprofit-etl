@@ -32,7 +32,10 @@ steps. Notebooks orchestrate, modules implement.
 - **Files are written atomically** — to a temp name, then renamed — so a response is
   never half-written.
 - **A pull that doesn't finish says so.** `manifest.json` records what each run
-  achieved, and the Silver step refuses to build from an incomplete pull.
+  achieved, and the Silver step refuses to build from an incomplete pull. It also
+  records who ran it: set `performed_by` under `[run]` in `config/config.toml` if you
+  want a human-readable name there. Leave it out and the manifest falls back to your
+  operating-system account, which it records separately as `ran_as` either way.
 - **Settings over hardcoding.** Pulling a different state, or everything instead of a
   sample, is an edit to `config/config.toml`, not to code.
 - **No secrets in notebooks.** Connection details and API keys load from `.env`,

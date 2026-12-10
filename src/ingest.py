@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import getpass
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -40,7 +42,7 @@ def pull_search_pages(cfg, session, search_url, search_dir, run_date, log):
 
     # Page 0 first — its envelope tells us how many pages exist.
     first = fetch_json(session, cfg, search_url, {"state[id]": state, "page": 0})
-    
+
     num_pages = first["num_pages"]
     total_results = first["total_results"]
     log.info("Vermont: %s organizations across %s pages", total_results, num_pages)
@@ -66,7 +68,7 @@ def pull_search_pages(cfg, session, search_url, search_dir, run_date, log):
 
         try:
             data = fetch_json(session, cfg, search_url, {"state[id]": state, "page": p})
-            
+
         except requests.exceptions.RequestException as e:
             status = getattr(e.response, "status_code", None)
             log.error("page %s failed (status %s) - stopping", p, status)
@@ -96,3 +98,100 @@ def pull_search_pages(cfg, session, search_url, search_dir, run_date, log):
     log.info("search done: %s saved, %s skipped", saved, skipped)
     return {"num_pages": num_pages, "total_results": total_results,
             "saved": saved, "skipped": skipped}
+
+
+def read_eins(search_dir) -> list[str]:
+    """Every unique 9-character EIN from the saved search pages."""
+    eins = set()
+    for path in sorted(search_dir.glob("page_*.json")):
+        with open(path, encoding="utf-8") as f:
+            page = json.load(f)
+        for org in page["organizations"]:
+            eins.add(org["strein"].replace("-", ""))
+    return sorted(eins)
+
+
+def pull_organizations(cfg, session, org_url, orgs_dir, eins, run_date, log):
+    """Save one file per organization into orgs_dir."""
+    pause = cfg["api"]["pause_seconds"]
+    max_orgs = cfg["ingest"]["max_orgs"]
+    done = load_done(cfg, "orgs", run_date)
+    saved = skipped = missing = 0
+
+    targets = eins[:max_orgs] if max_orgs > 0 else eins
+    log.info("organizations to pull: %s", len(targets))
+
+    for i, ein in enumerate(targets, 1):
+        if ein in done:
+            skipped += 1
+            continue
+
+        try:
+            data = fetch_json(session, cfg, f"{org_url}/{ein}.json")
+        except requests.exceptions.RequestException as e:
+            status = getattr(e.response, "status_code", None)
+            ledger(cfg, {
+                "kind": "orgs",
+                "run": run_date,
+                "item": ein,
+                "status": status,
+                "error": str(e),
+            })
+            if status == 404:
+                log.warning("ein %s not found - skipping", ein)
+                missing += 1
+                time.sleep(pause)
+                continue
+            log.error("ein %s failed (status %s) - stopping", ein, status)
+            raise
+
+        save_json(data, orgs_dir, f"org_{ein}")
+        ledger(cfg, {
+            "kind": "orgs",
+            "run": run_date,
+            "item": ein,
+            "status": 200,
+            "records": len(data["filings_with_data"]),
+            "without_data": len(data["filings_without_data"])
+        })
+        saved += 1
+
+        if i % 250 == 0:
+            log.info("%s of %s", i, len(targets))
+        time.sleep(pause)
+
+    log.info("organizations done: %s saved, %s skipped, %s missing",
+             saved, skipped, missing)
+    return {"attempted": len(targets), "saved": saved,
+            "skipped": skipped, "missing": missing}
+    
+    
+def write_manifest(cfg, search_dir, orgs_dir, run_date, search_summary, orgs_summary, log):
+    """Record what this pull did, and whether it finished."""
+    search_files = len(list(search_dir.glob("page_*.json")))
+    org_files = len(list(orgs_dir.glob("org_*.json")))
+
+    complete = (
+        search_files == search_summary["num_pages"]
+        and org_files + orgs_summary["missing"] == orgs_summary["attempted"]
+        and orgs_summary["attempted"] == search_summary["total_results"]
+        and cfg["ingest"]["max_orgs"] == 0
+    )
+    manifest = {
+        "run_date": run_date,
+        "finished_at": datetime.now().isoformat(timespec="seconds"),
+        "performed_by": cfg.get("run", {}).get("performed_by") or getpass.getuser(),
+        "ran_as": getpass.getuser(),
+        "source": cfg["ingest"]["source_name"],
+        "base_url": cfg["api"]["base_url"],
+        "state": cfg["api"]["state"],
+        "max_orgs": cfg["ingest"]["max_orgs"],
+        "search": search_summary,
+        "organizations": orgs_summary,
+        "files_on_disk": {"search": search_files, "orgs": org_files},
+        "complete": complete,
+    }
+
+    save_json(manifest, search_dir.parent, "manifest")
+    log.info("manifest written, complete=%s", complete)
+    return manifest
