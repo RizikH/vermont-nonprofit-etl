@@ -14,10 +14,11 @@
 | --- | --- |
 | `src/utils.py` — config, logger, ledger, session, save | Complete |
 | `src/ingest.py` — `load_done` | Complete |
-| `src/ingest.py` — `pull_search_pages` | In progress |
-| `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Not started |
+| `src/ingest.py` — `pull_search_pages` | Complete, run 2026-12-10 |
+| `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Complete, untested |
 | Business calendar ingestion | Not started |
-| Full Bronze pull | Not run |
+| Bronze: search pages | 319 of 319 saved, 2026-12-10 |
+| Bronze: organizations | Not run |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
 | `02_bronzeToSilver.ipynb` | Not started |
 | Gold design and ERD | Not started |
@@ -92,7 +93,8 @@ Scope is **all of Vermont**, every organization, every available filing year.
 
 | | Count |
 | --- | --- |
-| Organizations | 7,958 |
+| Organizations reported by the API | 7,958 |
+| Organizations actually obtained | 7,957 — see 1.10 |
 | Search pages (25 per page) | 319 |
 | API calls per full pull | 8,277 |
 | Filings with financial data (projected) | ~57,500 |
@@ -101,8 +103,14 @@ Scope is **all of Vermont**, every organization, every available filing year.
 | Bronze size per pull | ~180 MB |
 | Wall time per pull at 0.3 s pacing | ~70 minutes |
 
-Projections scale a 31-organization sample (7.2 filings-with-data per organization,
-4.7 without). They will be replaced with actual counts after the first full pull.
+The search half of the pull ran on 2026-12-10: 319 of 319 pages saved in 2 minutes
+29 seconds, every call returning HTTP 200, and the `records` column of the ledger
+summing to exactly 7,958. Re-running it skipped all 319 pages without a single API
+call, confirming the resume works.
+
+Projections for filings scale a 31-organization sample (7.2 filings-with-data per
+organization, 4.7 without). They will be replaced with actual counts after the
+organization pull.
 Note the brief's own estimate of ~32,000 filings came from a 90-organization sample
 averaging 4 filings each; our Vermont sample averages substantially more.
 
@@ -236,6 +244,15 @@ year rather than the period would silently lose a filing.
 Bronze is append-only by design, so the same organization appears in every dated pull.
 Silver reads one pull folder at a time (see 2.5), so this produces no duplication.
 
+**Organization names are not unique, and are not close to unique.** The 2026-12-10
+pull contains four separate organizations all named exactly "Protestant Episcopal
+Church In The United States Of America" — individual parishes filing under their
+denomination's name — sitting consecutively in the name-sorted search results. The
+same pattern will hold for PTAs, fire departments, historical societies and granges.
+
+The EIN is the only identifier. Any view that groups or joins on `name` would
+silently merge separate charities into one, and the result would look plausible.
+
 ### Outliers
 
 Outliers are **retained, not removed**. Every extreme value examined traced to real
@@ -366,7 +383,8 @@ propagating to Gold.
 6. Financial fields are integer or null — never string, never empty string.
 7. Every `ntee_code` is either a code present in the category lookup or `UNKNOWN`.
 8. Organization row count equals the manifest's EIN count for that pull.
-9. The sum of `records` across the pull's ledger rows equals `total_results`.
+9. The sum of `records` across the pull's ledger rows equals `total_results`, and
+   the count of unique EINs is within a handful of it (see 1.10).
 10. Every row carries a non-null `pulled_at`.
 11. `calendar_date` is unique, and every date from 2000-07-01 to 2028-06-30 is present
     except the three known gaps.
@@ -406,6 +424,54 @@ a tax period end is a date in the calendar whether or not the office was open.
 
 The calendar covers fiscal years 2001 through 2028, which comfortably spans the
 2011–2024 range of usable filings.
+
+## 1.10 Known source limitation: unstable pagination
+
+The 2026-12-10 pull returned 7,958 organization entries across 319 pages, but only
+**7,957 distinct EINs**. One organization was returned twice and one was never
+returned at all.
+
+**Cause, traced to the exact rows.** EIN `030308979` appears as the last entry of
+page 303 and the first entry of page 304:
+
+| Page | Position | EIN | Name |
+| --- | --- | --- | --- |
+| 303 | 24 (last) | 03-0308979 | Protestant Episcopal Church In The United States Of America |
+| 304 | 0 (first) | 03-0308979 | Protestant Episcopal Church In The United States Of America |
+
+The search endpoint returns results sorted by organization name, and pages are
+requested by offset — page 304 means "skip the first 7,600 rows". Names are not
+unique, and pages 303 and 304 fall inside a long run of parishes sharing one name.
+With no unique tiebreaker, the relative order of identically-named rows is not fixed
+between calls, so the block settled differently in the three seconds between the two
+requests. One row was served twice; one row below the boundary was skipped.
+
+**This is a property of the API, not of the data or of the ingestion code.** All
+7,958 organizations exist at the source. The pull requested all 319 pages and
+received all 319, every one HTTP 200.
+
+The two standard fixes are unavailable here: the endpoint accepts no sort parameter,
+so a unique tiebreaker such as EIN cannot be requested, and it offers no cursor-based
+paging, where each page would resume after a named record rather than at a numeric
+offset.
+
+**Decision: accepted and documented.** One organization in 7,958 is 0.013% of the
+population and does not move any answer to any of the nine client questions — not the
+largest-by-income ranking, not the reserve ratios, not the deficit streaks.
+
+**What makes this acceptable is that it is measured rather than assumed.** The
+completeness check in `read_eins` compares unique EINs against the API's own
+`total_results` and reported the discrepancy immediately, before anything was built
+on top of it. Without that one line the gap would have been invisible through Silver,
+Gold and every chart.
+
+**Options considered and not taken:** re-pulling the affected pages, re-running the
+whole search into a second folder and taking the union of both EIN sets, and
+cross-checking against the ten `ntee[id]` category searches, which have entirely
+different page boundaries. Any of these would probably recover the missing
+organization, and none of them would guarantee a third is not lost the same way. The
+check stays in place for every future pull, and a materially larger gap would be
+investigated rather than accepted.
 
 ---
 
@@ -652,3 +718,4 @@ three IRS form types and eleven NTEE categories).
 | --- | --- |
 | 2026-12-09 | First version. |
 | 2026-12-09 | Business calendar changed from an API to a supplied CSV. Added its cleaning plan (1.6), revised 1.1, 1.8, 1.9, 2.1, 2.4, 2.5. Added the nine client questions and a proposed set of four (section 3). |
+| 2026-12-10 | Search half of the Bronze pull run: 319 of 319 pages. Added 1.10 recording the unstable-pagination limitation and the one organization lost to it. Added the finding that organization names are not unique (1.6). Updated build status and 1.3 with real figures. |

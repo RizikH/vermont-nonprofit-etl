@@ -167,16 +167,18 @@ def pull_organizations(cfg, session, org_url, orgs_dir, eins, run_date, log):
     
     
 def write_manifest(cfg, search_dir, orgs_dir, run_date, search_summary, orgs_summary, log):
-    """Record what this pull did, and whether it finished."""
+    """Write a manifest for this pull folder and report which checks passed."""
     search_files = len(list(search_dir.glob("page_*.json")))
     org_files = len(list(orgs_dir.glob("org_*.json")))
 
-    complete = (
-        search_files == search_summary["num_pages"]
-        and org_files + orgs_summary["missing"] == orgs_summary["attempted"]
-        and orgs_summary["attempted"] == search_summary["total_results"]
-        and cfg["ingest"]["max_orgs"] == 0
-    )
+    checks = {
+        "search_pages_match": search_files == search_summary["num_pages"],
+        "org_files_match": org_files + orgs_summary["missing"] == orgs_summary["attempted"],
+        "source_count_match": orgs_summary["attempted"] == search_summary["total_results"],
+        "full_run": cfg["ingest"]["max_orgs"] == 0,
+    }
+    complete = all(checks.values())
+
     manifest = {
         "run_date": run_date,
         "finished_at": datetime.now().isoformat(timespec="seconds"),
@@ -190,8 +192,11 @@ def write_manifest(cfg, search_dir, orgs_dir, run_date, search_summary, orgs_sum
         "organizations": orgs_summary,
         "files_on_disk": {"search": search_files, "orgs": org_files},
         "complete": complete,
+        "checks": checks,
     }
-
     save_json(manifest, search_dir.parent, "manifest")
+
     log.info("manifest written, complete=%s", complete)
+    if not complete:
+        log.warning("failed checks: %s", ", ".join(k for k, ok in checks.items() if not ok))
     return manifest

@@ -28,7 +28,7 @@ def get_logger(cfg: dict, name: str = "ingest") -> logging.Logger:
     logger.setLevel(logging.INFO)
     logger.propagate = False
 
-    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S")
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")
     handlers = (
         logging.FileHandler(log_dir / f"{name}_{datetime.now():%Y-%m-%d}.log", encoding="utf-8"),
         logging.StreamHandler(),

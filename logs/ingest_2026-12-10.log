@@ -1,0 +1,58 @@
+2026-12-10 16:35:30 INFO    pull folder ready: Bronze\propublica\2026-12-10
+2026-12-10 16:35:55 INFO    Vermont: 7958 organizations across 319 pages
+2026-12-10 16:36:16 INFO    page 50 of 318
+2026-12-10 16:36:39 INFO    page 100 of 318
+2026-12-10 16:37:04 INFO    page 150 of 318
+2026-12-10 16:37:28 INFO    page 200 of 318
+2026-12-10 16:37:52 INFO    page 250 of 318
+2026-12-10 16:38:15 INFO    page 300 of 318
+2026-12-10 16:38:24 INFO    search done: 319 saved, 0 skipped
+2026-12-10 16:53:22 INFO    pull folder ready: Bronze\propublica\2026-12-10
+2026-12-10 16:53:26 INFO    Vermont: 7958 organizations across 319 pages
+2026-12-10 16:53:26 INFO    search done: 0 saved, 319 skipped
+2026-12-10 17:05:09 INFO    pull folder ready: Bronze\propublica\2026-12-10
+2026-12-10 17:07:41 INFO    Vermont: 7958 organizations across 319 pages
+2026-12-10 17:07:41 INFO    search done: 0 saved, 319 skipped
+2026-12-10 17:07:43 INFO    collected 7957 unique EINs, expected 7958
+2026-12-10 17:17:53 INFO    organizations to pull: 20
+2026-12-10 17:18:02 INFO    organizations done: 20 saved, 0 skipped, 0 missing
+2026-12-10 17:21:11 INFO    organizations to pull: 20
+2026-12-10 17:21:11 INFO    organizations done: 0 saved, 20 skipped, 0 missing
+2026-12-10 17:21:14 INFO    organizations to pull: 20
+2026-12-10 17:21:14 INFO    organizations done: 0 saved, 20 skipped, 0 missing
+2026-12-10 17:21:46 INFO    pull folder ready: Bronze\propublica\2026-12-10
+2026-12-10 17:21:49 INFO    organizations to pull: 7957
+2026-12-10 17:23:16 INFO    250 of 7957
+2026-12-10 17:24:49 INFO    500 of 7957
+2026-12-10 17:26:21 INFO    750 of 7957
+2026-12-10 17:27:54 INFO    1000 of 7957
+2026-12-10 17:29:27 INFO    1250 of 7957
+2026-12-10 17:31:00 INFO    1500 of 7957
+2026-12-10 17:32:31 INFO    1750 of 7957
+2026-12-10 17:34:04 INFO    2000 of 7957
+2026-12-10 17:35:39 INFO    2250 of 7957
+2026-12-10 17:37:12 INFO    2500 of 7957
+2026-12-10 17:38:45 INFO    2750 of 7957
+2026-12-10 17:40:27 INFO    3000 of 7957
+2026-12-10 17:42:09 INFO    3250 of 7957
+2026-12-10 17:43:53 INFO    3500 of 7957
+2026-12-10 17:45:39 INFO    3750 of 7957
+2026-12-10 17:47:23 INFO    4000 of 7957
+2026-12-10 17:49:03 INFO    4250 of 7957
+2026-12-10 17:50:38 INFO    4500 of 7957
+2026-12-10 17:52:15 INFO    4750 of 7957
+2026-12-10 17:53:53 INFO    5000 of 7957
+2026-12-10 17:55:33 INFO    5250 of 7957
+2026-12-10 17:57:15 INFO    5500 of 7957
+2026-12-10 17:58:56 INFO    5750 of 7957
+2026-12-10 18:00:41 INFO    6000 of 7957
+2026-12-10 18:02:24 INFO    6250 of 7957
+2026-12-10 18:04:01 INFO    6500 of 7957
+2026-12-10 18:05:40 INFO    6750 of 7957
+2026-12-10 18:07:16 INFO    7000 of 7957
+2026-12-10 18:08:52 INFO    7250 of 7957
+2026-12-10 18:10:27 INFO    7500 of 7957
+2026-12-10 18:12:03 INFO    7750 of 7957
+2026-12-10 18:13:21 INFO    organizations done: 7937 saved, 20 skipped, 0 missing
+2026-12-10 18:40:44 INFO    manifest written, complete=False
+2026-12-10 18:40:44 WARNING failed checks: source_count_match
