@@ -20,7 +20,7 @@
 | Bronze: search pages | 319 of 319 saved, 2026-12-10 |
 | Bronze: organizations | 7,957 of 7,957 saved, 2026-12-10 |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
-| `02a_bronzeToSilver.ipynb` | Not started |
+| `02a_bronzeToSilver.ipynb` | Scaffolded 2026-12-11, steps from 1.4, 1.6 and 1.7 |
 | `02b_calendarToSilver.ipynb` | Scaffolded 2026-12-11, steps from 1.6 |
 | Silver model decision | One wide `filing` table, 2026-12-11 (2.2) |
 | Gold design and ERD | Not started |
@@ -168,7 +168,8 @@ snapshot amounts, prefixed `bmf_` to prevent confusion with filing figures.
 
 | Field(s) | Reason |
 | --- | --- |
-| `have_filings`, `have_extracts`, `have_pdfs` | Null on all 58 sample records |
+| `have_extracts`, `have_pdfs` | Null on 7,955 of 7,957 organizations, `true` on 2. Effectively empty |
+| `have_filings` | A search-payload field; absent from the organization detail entirely |
 | `sort_name` | Populated on 1,589 of 7,957 (20%); `name` is present on all |
 | `score` | Single constant value (`1.0` on all 7,958 search rows); no information |
 | `has_subseccd` | Not constant (`true` on 7,932, `false` on 26) but fully derivable from whether `subseccd` is present; redundant rather than empty |
@@ -184,17 +185,20 @@ data — not one null between them:
 `totrevenue`, `totfuncexpns`, `totassetsend`, `totliabend`, plus `ein`, `tax_prd`,
 `tax_prd_yr`, `formtype`, `pdf_url`, `updated` and `pct_compnsatncurrofcr`.
 
-**Form-specific columns** are retained in subtype tables (see 2.2) rather than a single
-wide table where most cells would be empty by construction:
+**Form-specific columns** are all retained, in the single wide `filing` table (2.2).
+Counts below are from the full 2026-12-10 pull:
 
-| Form type | Filings in sample | Columns it populates | Columns unique to it |
+| Form type | Filings | Columns it populates | Columns unique to it |
 | --- | --- | --- | --- |
-| 990 (`formtype` 0) | 128 | 68 | 45 |
-| 990-EZ (`formtype` 1) | 56 | 47 | 24 |
-| 990-PF (`formtype` 2) | 40 | 126 | 115 |
+| 990 (`formtype` 0) | 20,108 | 67 | 44 |
+| 990-EZ (`formtype` 1) | 11,670 | 47 | 24 |
+| 990-PF (`formtype` 2) | 3,288 | 126 | 115 |
 
 A further 12 columns are shared by the 990 and 990-EZ only; all are public-support-test
-fields. The 990-PF shares nothing with either beyond the core 11.
+fields. The 990-PF shares nothing with either beyond the core 11. A `filing` row
+therefore leaves the other form types' columns null by construction, which is the
+sparseness 2.2 accepts and the reason any query reading a form-specific column must
+filter on `formtype` first.
 
 **From the calendar**, all 24 columns are kept. The file is small and every column is
 meaningful; the questions use `calendar_date`, `fiscal_year`, `fiscal_quarter`,
@@ -453,7 +457,8 @@ propagating to Gold.
 
 1. Every organization row has a 9-character EIN matching `^[0-9]{9}$`.
 2. `ein` is unique in `organization`.
-3. `(ein, tax_prd)` is unique in `filing`.
+3. `(ein, tax_prd, formtype)` is unique in `filing`. The two-column form fails on one
+   organization that filed two form types for the same period — see 1.6.
 4. Every `filing.ein` exists in `organization` — no orphan filings.
 5. Every `tax_prd` is a valid date in the range 2000-01-01 to today.
 6. Financial fields are integer or null — never string, never empty string.
@@ -466,6 +471,13 @@ propagating to Gold.
     except the three known gaps.
 12. Every `filing.tax_prd` matches a `calendar_date` — no filing is orphaned by the
     calendar join.
+
+Standards 11 and 12 do not conflict, and the three absent calendar dates are therefore
+left as gaps rather than generated. `tax_prd` is a `YYYYMM` value converted to the last
+calendar day of its month, and all three gaps fall mid-month — 2019-08-15, 2021-03-13,
+2025-06-02 — so no filing can land on one. The gaps are recorded as a known limitation
+of the supplied file; filling them would invent business-day and holiday values that no
+source supports, and nothing in this project joins on a mid-month date.
 
 ## 1.8 Combining the two sources
 
@@ -898,3 +910,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-11 | Deleted the dead `on_rerun` key from `config.toml`. Chose one wide `filing` table over the five-table subtype split and recorded the trade-off, what it costs in query discipline, and that Gold still denormalises to a star schema (2.2). |
 | 2026-12-11 | Calendar ingestion built and run. `ingest_calendar` copies the file byte-for-byte into `Bronze/hr/<date>/calendar/` with an atomic write and ledgers its size and SHA-256. Recorded that the file carries a UTF-8 byte-order mark and must be read with `utf-8-sig` in Silver (1.6). Gave each source its own Bronze tree, corrected the folder diagram, and documented why `Bronze/hr/` is tracked while `Bronze/propublica/` is not (2.4). `config/config.toml` is now gitignored, with `config.example.toml` as the committed template. |
 | 2026-12-11 | Split the Silver build in two: `02a_bronzeToSilver.ipynb` for the ProPublica data and `02b_calendarToSilver.ipynb` for the HR calendar, as peers at one stage rather than steps in a chain. Scaffolded `02b` with the ten cleaning steps from 1.6, and flagged the open decision on the three absent calendar dates. Updated the architecture diagram, folder tree and build status. |
+| 2026-12-11 | Scaffolded `02a_bronzeToSilver.ipynb` with its twelve steps and a setup cell that gates on `checks.org_files_match` and `checks.full_run` rather than `complete`, as 2.5 requires. Corrected 1.4, which still described form-specific columns going into subtype tables after 2.2 chose a single wide table, and refreshed its column counts from the full pull (990 populates 67, not 68). Corrected quality standard 3 to the three-column key. Settled the three absent calendar dates: left as gaps, since all three fall mid-month and `tax_prd` is always a month-end, so standards 11 and 12 do not conflict (1.7). |
