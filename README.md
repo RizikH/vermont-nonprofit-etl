@@ -1,4 +1,4 @@
-# Vermont Nonprofit Financial Health — Data Pipeline
+# Vermont Nonprofit Financial Health: Data Pipeline
 
 An end-to-end data pipeline built for the EY Data Engineering cohort (Project 1,
 Bastion Analytics). It pulls every Vermont nonprofit and its IRS filing history from
@@ -30,7 +30,7 @@ steps. Notebooks orchestrate, modules implement.
   touches an earlier pull. Every dated folder is a complete snapshot.
 - **Every pull is resumable.** Each API call is recorded in `logs/ledger.jsonl`;
   on restart the loop reads it and skips what it already has.
-- **Files are written atomically** — to a temp name, then renamed — so a response is
+- **Files are written atomically**, to a temp name and then renamed, so a response is
   never half-written.
 - **A pull that doesn't finish says so.** `manifest.json` records what each run
   achieved, and the Silver step refuses to build from an incomplete pull. It also
@@ -55,21 +55,21 @@ logs/                  run log and append-only audit ledger
 Docs/                  design document, ERD, data dictionary
 ```
 
-`Bronze/propublica/`, Silver and Gold are gitignored — they are regenerable from the
+`Bronze/propublica/`, Silver and Gold are gitignored: they are regenerable from the
 code and the API. Three things are tracked on purpose:
 
-- `Bronze/sample/` — the exploration pull behind the statistics in the design document
-- `Bronze/hr/` — the supplied business calendar. Unlike the API data it has no public
+- `Bronze/sample/`: the exploration pull behind the statistics in the design document
+- `Bronze/hr/`: the supplied business calendar. Unlike the API data it has no public
   source, so if this repository does not hold it, a fresh clone cannot run Silver. 1.4 MB.
-- `config/config.example.toml` — the template for the gitignored `config/config.toml`,
+- `config/config.example.toml`: the template for the gitignored `config/config.toml`,
   which holds machine-specific paths
 
 ## Documentation
 
-- `Docs/Solution_Design_Document.md` — the full design: data summary, cleaning
+- `Docs/Solution_Design_Document.md`: the full design: data summary, cleaning
   methodology, architecture, ERDs, and how the client's questions are answered
-- `Docs/01_silverDiagram.dbml` — Silver layer ERD
-- `Docs/Silver_Data_Dictionary.pdf` — every column, its type, meaning and source
+- `Docs/01_silverDiagram.dbml`: Silver layer ERD
+- `Docs/Silver_Data_Dictionary.pdf`: every column, its type, meaning and source
 
 ## Running it
 
@@ -87,6 +87,6 @@ for the manifest. Then run the notebooks in numeric order, each top to bottom. `
 
 ## Source
 
-[ProPublica Nonprofit Explorer API](https://projects.propublica.org/nonprofits/api/) —
+[ProPublica Nonprofit Explorer API](https://projects.propublica.org/nonprofits/api/):
 public, no authentication. Data originates from IRS Form 990 filings and the Exempt
 Organizations Business Master File.
