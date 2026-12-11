@@ -44,7 +44,8 @@ steps. Notebooks orchestrate, modules implement.
 ## Layout
 
 ```
-config/config.toml     non-secret settings
+config/config.toml           local settings (gitignored)
+config/config.example.toml   committed template
 src/                   shared helper modules
 Bronze/                raw API responses, one dated folder per pull
 Silver/                cleaned, near-3NF tables
@@ -53,9 +54,14 @@ logs/                  run log and append-only audit ledger
 Docs/                  design document, ERD, data dictionary
 ```
 
-Bronze pull folders, Silver and Gold are gitignored — they are regenerable from the
-code and the API. `Bronze/sample/` is tracked, since it is the evidence behind the
-statistics in the design document.
+`Bronze/propublica/`, Silver and Gold are gitignored — they are regenerable from the
+code and the API. Three things are tracked on purpose:
+
+- `Bronze/sample/` — the exploration pull behind the statistics in the design document
+- `Bronze/hr/` — the supplied business calendar. Unlike the API data it has no public
+  source, so if this repository does not hold it, a fresh clone cannot run Silver. 1.4 MB.
+- `config/config.example.toml` — the template for the gitignored `config/config.toml`,
+  which holds machine-specific paths
 
 ## Documentation
 
@@ -72,8 +78,10 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and fill in the database URL. Then run the notebooks in
-numeric order, each top to bottom.
+Copy `.env.example` to `.env` and fill in the database URL, then
+`config/config.example.toml` to `config/config.toml` and edit the two values marked
+`EDIT THIS`: the path to the business calendar on your machine, and optionally your name
+for the manifest. Then run the notebooks in numeric order, each top to bottom.
 
 ## Source
 

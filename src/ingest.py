@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import getpass
+import hashlib
 import json
 import time
 from datetime import datetime
@@ -200,3 +201,31 @@ def write_manifest(cfg, search_dir, orgs_dir, run_date, search_summary, orgs_sum
     if not complete:
         log.warning("failed checks: %s", ", ".join(k for k, ok in checks.items() if not ok))
     return manifest
+
+
+def ingest_calendar(cfg, csv_path, dest_dir, run_date, log):
+    """Copy the HR business calendar into Bronze unchanged and record the copy."""
+    src = Path(csv_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"calendar not found at {src}")
+
+    data = src.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    final = dest_dir / src.name
+    tmp = dest_dir / (src.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(final)
+
+    ledger(cfg, {
+        "kind": "calendar",
+        "run": run_date,
+        "item": src.name,
+        "status": 200,
+        "bytes": len(data),
+        "sha256": digest,
+        "source_path": str(src),
+    })
+    log.info("calendar copied: %s (%s bytes, sha256 %s)", src.name, len(data), digest[:12])
+    return {"file": str(final), "bytes": len(data), "sha256": digest}

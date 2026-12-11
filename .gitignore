@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Local settings - machine-specific paths and operator name.
+# config/config.example.toml is the tracked template.
+config/config.toml
+
 # Python
 __pycache__/
 *.py[cod]

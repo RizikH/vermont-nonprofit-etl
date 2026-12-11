@@ -1,0 +1,45 @@
+# config/config.example.toml
+#
+# Template. Copy to config/config.toml, then edit the two values marked EDIT THIS.
+# config/config.toml is gitignored, so your local paths and name stay on your machine.
+#
+#   cp config/config.example.toml config/config.toml
+#
+# No secrets belong in either file - the database URL lives in .env
+
+[api]
+base_url = "https://projects.propublica.org/nonprofits/api/v2"
+search_path = "search.json"
+organization_path = "organizations"
+state = "VT"
+timeout_seconds = 30
+pause_seconds = 0.3
+max_retries = 4
+backoff_start_seconds = 2
+retry_status_codes = [429, 500, 502, 503, 504]
+
+[ingest]
+source_name = "propublica"
+split_by = "none"          # "none" or "ntee"
+max_orgs = 0               # 0 = pull everything; set low to smoke-test
+
+[calendar]
+source_name = "hr"
+# EDIT THIS - absolute path to business_calendar_from_hr.csv on your machine.
+# Single quotes make this a TOML literal string, so Windows backslashes are
+# taken literally rather than as escape sequences.
+source_path = 'C:\path\to\business_calendar_from_hr.csv'
+
+[paths]
+bronze = "Bronze"
+silver = "Silver"
+gold = "Gold"
+logs = "logs"
+metadata = "metadata"
+sql = "sql"
+
+[run]
+# EDIT THIS (optional) - your name, recorded in each pull's manifest.json.
+# Left blank, the manifest falls back to the OS account, which it records
+# separately as ran_as so an unset name stays detectable.
+performed_by = ""

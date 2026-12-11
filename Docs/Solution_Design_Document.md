@@ -355,6 +355,13 @@ filings and 14 of 11,670 990-EZ filings carry the same value. All are normalised
 The calendar file needs more work than the API data. Every issue below was measured in
 the supplied file.
 
+**Encoding — the file begins with a UTF-8 byte-order mark**, bytes `EF BB BF`, confirmed
+on the copy in Bronze. Read it with `encoding="utf-8-sig"`, which strips the mark; plain
+`"utf-8"` leaves it attached to the first header, so `calendar_date` arrives as
+`\ufeffcalendar_date` and every lookup of that column raises `KeyError` on a column that
+is plainly visible in the output. Bronze keeps the mark, because Bronze is what arrived —
+stripping it is Silver's job.
+
 **Structural rows to discard — 4 of 10,232:**
 
 | Line | Content |
@@ -663,7 +670,9 @@ expected, and this will be stated rather than claimed as a benefit.
 
 ```
 Project_1/
-├── config/config.toml          non-secret settings
+├── config/
+│   ├── config.toml             local settings (gitignored)
+│   └── config.example.toml     template, committed
 ├── .env                        secrets (gitignored)
 ├── .env.example                template, committed
 ├── src/
@@ -676,16 +685,18 @@ Project_1/
 ├── 05_analytics.ipynb
 ├── Bronze/
 │   ├── sample/                 exploration pull, 2026-12-01
-│   └── propublica/
-│       └── 2026-12-09/         one folder per pull, never overwritten
-│           ├── search/         page_000.json … page_318.json
-│           ├── orgs/           org_030219309.json …
-│           ├── calendar/       business_calendar_from_hr.csv, copied unchanged
-│           └── manifest.json   what this pull did, and whether it completed
+│   ├── propublica/
+│   │   └── 2026-12-10/         one folder per pull, never overwritten
+│   │       ├── search/         page_000.json … page_318.json
+│   │       ├── orgs/           org_030219309.json …
+│   │       └── manifest.json   what this pull did, and whether it completed
+│   └── hr/
+│       └── 2026-12-10/
+│           └── calendar/       business_calendar_from_hr.csv, copied unchanged
 ├── Silver/
 ├── Gold/
 ├── logs/
-│   ├── ingest_2026-12-09.log   human-readable run narrative
+│   ├── ingest_2026-12-10.log   human-readable run narrative
 │   └── ledger.jsonl            one row per operation, append-only
 └── Docs/
     ├── Solution_Design_Document.md
@@ -694,6 +705,18 @@ Project_1/
 ```
 
 Source, endpoint and ingestion date are all readable from the Bronze path, as required.
+
+**Each source gets its own tree**, so `Bronze/<source>/<date>/<kind>/` holds for both.
+The HR calendar is not a ProPublica artefact and does not belong inside a ProPublica pull
+folder, though the two share a run date so that one notebook run produces one dated
+snapshot across both sources.
+
+**`Bronze/hr/` is tracked in git, unlike `Bronze/propublica/`.** The ProPublica data is
+regenerable by anyone with the code and an internet connection, so committing 87 MB of it
+would buy nothing. The HR calendar is a supplied file with no public source: if this
+repository does not hold it, a fresh clone cannot run Silver at all. At 1.4 MB that costs
+git nothing, and it is what makes the pipeline reproducible by someone other than its
+author.
 
 ## 2.5 Repeated pulls
 
@@ -747,8 +770,17 @@ from exactly one snapshot — never a mixture of two dates.
 A reader of a single boolean cannot tell a one-organization source quirk from a crash at
 organization 3,000. The named checks exist so that distinction survives into the record.
 
-The calendar CSV is copied into each pull folder rather than referenced in place, so a
-snapshot stays self-contained and reproducible even if the file is later revised.
+The calendar CSV is copied into its own dated Bronze tree rather than referenced in
+place, so a snapshot stays self-contained. The copy is atomic — written to a `.tmp` name
+and renamed — so an interrupted run leaves no truncated CSV that Silver would read as
+real.
+
+Its ledger row records the file's byte count and a SHA-256 of its contents, which is what
+makes the file's identity verifiable rather than assumed. The supplied file ends with a
+footer reading `Last updated 6/12/2024 by Finance Ops - please do not edit`, so revision
+by hand is plainly something that happens. A later pull with the same path and a different
+hash is then a revision detected, rather than a silent change that surfaces weeks later as
+unexplained Silver numbers.
 
 ## 2.6 Audit logging
 
@@ -855,3 +887,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-10 | Search half of the Bronze pull run: 319 of 319 pages. Added 1.10 recording the unstable-pagination limitation and the one organization lost to it. Added the finding that organization names are not unique (1.6). Updated build status and 1.3 with real figures. |
 | 2026-12-10 | Organization half of the Bronze pull run: 7,957 of 7,957, all HTTP 200, 51m30s, 87 MB. Bronze complete. Replaced every sample-based projection in 1.3 and 1.5 with actuals from 35,066 filings, and recorded that 52.8% of Vermont nonprofits have no financial filing at all — the answerable population is 3,755, not 7,958. Corrected the `filing` primary key to `(ein, tax_prd, formtype)` after the full pull disproved `(ein, tax_prd)` (1.6, 2.2). Replaced projected Silver row counts with actuals (2.2). Documented the `manifest.json` `checks` object, why `complete` is permanently false, and that Silver must not gate on it (2.5). Added the ledger `item` type contract and the `int`-cast hazard (2.6). Revised the `totliabend` placeholder figure from 21 of 40 to 1,861 of 3,288 and the usable year range to 2011–2024 within an observed 2003–2025. |
 | 2026-12-11 | Deleted the dead `on_rerun` key from `config.toml`. Chose one wide `filing` table over the five-table subtype split and recorded the trade-off, what it costs in query discipline, and that Gold still denormalises to a star schema (2.2). |
+| 2026-12-11 | Calendar ingestion built and run. `ingest_calendar` copies the file byte-for-byte into `Bronze/hr/<date>/calendar/` with an atomic write and ledgers its size and SHA-256. Recorded that the file carries a UTF-8 byte-order mark and must be read with `utf-8-sig` in Silver (1.6). Gave each source its own Bronze tree, corrected the folder diagram, and documented why `Bronze/hr/` is tracked while `Bronze/propublica/` is not (2.4). `config/config.toml` is now gitignored, with `config.example.toml` as the committed template. |
