@@ -3,7 +3,7 @@
 **Project:** Project 1 — Financial Data Pipeline
 **Client:** Nonprofit Financial Health (ProPublica Nonprofit Explorer API)
 **Engineer:** Rizik Haddad
-**Last updated:** 2026-12-09
+**Last updated:** 2026-12-10
 
 > Living document. Updated as the pipeline is built; the version submitted with the
 > final project describes what was actually built, not what was planned.
@@ -15,10 +15,10 @@
 | `src/utils.py` — config, logger, ledger, session, save | Complete |
 | `src/ingest.py` — `load_done` | Complete |
 | `src/ingest.py` — `pull_search_pages` | Complete, run 2026-12-10 |
-| `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Complete, untested |
+| `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Complete, run 2026-12-10 |
 | Business calendar ingestion | Not started |
 | Bronze: search pages | 319 of 319 saved, 2026-12-10 |
-| Bronze: organizations | Not run |
+| Bronze: organizations | 7,957 of 7,957 saved, 2026-12-10 |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
 | `02_bronzeToSilver.ipynb` | Not started |
 | Gold design and ERD | Not started |
@@ -78,9 +78,10 @@ list of 25 dicts, each with 14 keys (`ein`, `strein`, `name`, `sub_name`, `city`
 - `filings_without_data` — filings that exist but carry none
 - `data_source`, `api_version`
 
-Across a 31-organization sample, `filings_with_data` held 207 distinct columns between
-them. No single filing has anything near that: each IRS form type fills its own subset
-(see 1.4).
+Across all 35,066 filings with data, `filings_with_data` holds 207 distinct columns
+between them — exactly the figure first measured on a 31-organization sample. No
+single filing has anything near that: each IRS form type fills its own subset (see
+1.4).
 
 **Calendar CSV** — one row per calendar date, 24 columns, covering 2000-07-01 to
 2028-06-30. Columns group into the date itself, where it falls in the client's fiscal
@@ -97,27 +98,53 @@ Scope is **all of Vermont**, every organization, every available filing year.
 | Organizations actually obtained | 7,957 — see 1.10 |
 | Search pages (25 per page) | 319 |
 | API calls per full pull | 8,277 |
-| Filings with financial data (projected) | ~57,500 |
-| Filings without financial data (projected) | ~37,200 |
+| Filings with financial data | 35,066 |
+| Filings without financial data | 22,392 |
 | Calendar rows (after cleaning) | 10,224 |
-| Bronze size per pull | ~180 MB |
-| Wall time per pull at 0.3 s pacing | ~70 minutes |
+| Bronze size per pull | 87 MB |
+| Wall time per full pull | 54 minutes |
 
-The search half of the pull ran on 2026-12-10: 319 of 319 pages saved in 2 minutes
-29 seconds, every call returning HTTP 200, and the `records` column of the ledger
-summing to exactly 7,958. Re-running it skipped all 319 pages without a single API
-call, confirming the resume works.
+The full pull completed on 2026-12-10: 319 of 319 search pages and 7,957 of 7,957
+organizations, every call returning HTTP 200, no retries and no 404s. The search half
+took 2 minutes 29 seconds; the organization half took 51 minutes 30 seconds at 0.389 s
+per call. Files on disk match the ledger's successful EINs exactly, and re-running the
+search skipped all 319 pages without a single API call, confirming the resume works.
 
-Projections for filings scale a 31-organization sample (7.2 filings-with-data per
-organization, 4.7 without). They will be replaced with actual counts after the
-organization pull.
-Note the brief's own estimate of ~32,000 filings came from a 90-organization sample
-averaging 4 filings each; our Vermont sample averages substantially more.
+**Over half of Vermont's nonprofits have no financial data at all.**
 
-**Usable year range: 2011–2024.** Before 2011 filings exist but carry no financial
-figures — the IRS digitised returns processed from roughly 2012 onward. In the sample,
-2010 had 15 filings without data and 1 with; 2011 flips to 15 with and 1 without. A
-handful of 2024–2025 filings are also without data, filed but not yet processed.
+| | Organizations | Share |
+| --- | --- | --- |
+| At least one filing with financial data | 3,755 | 47.2% |
+| No filing with financial data | 4,202 | 52.8% |
+| No filing of any kind | 3,711 | 46.6% |
+
+This is the most consequential fact about the dataset. Every one of the client's
+questions depends on financial figures, so the answerable population is 3,755
+organizations, not 7,958 — and that gap is itself a finding worth reporting rather
+than a hole to hide. Filings with data average 4.41 per organization (max 17); filings
+without data average 2.81 (max 24).
+
+**The projections this section previously carried were badly wrong, and the brief was
+right.** They scaled a 31-organization sample to ~57,500 filings with data; the true
+figure is 35,066. Two biases compounded: the 20-organization smoke test drew the lowest
+EINs, which are the oldest and best-established organizations, and 31 organizations was
+far too few to see the long tail of tiny charities that never file. The brief's own
+estimate of ~32,000, from a 90-organization sample averaging 4 filings each, proved
+close.
+
+**Form type**, across the 35,066 filings with financial data:
+
+| Form | Filings | Share |
+| --- | --- | --- |
+| 990 | 20,108 | 57.3% |
+| 990-EZ | 11,670 | 33.3% |
+| 990-PF | 3,288 | 9.4% |
+
+**Year range: 2003–2025; usable range 2011–2024.** Filings exist from 2003 but are
+negligible before 2011 — 1 in 2003, 11 in 2008, 26 in 2009, 209 in 2010 — then jump
+to 2,047 in 2011 as IRS digitisation takes effect. Volume holds steady between roughly
+2,250 and 2,700 a year through 2024, then falls to 439 in 2025: returns filed but not
+yet processed. Analysis bounds on 2011–2024 and treats 2025 as incomplete.
 
 ## 1.4 Fields kept
 
@@ -140,16 +167,18 @@ snapshot amounts, prefixed `bmf_` to prevent confusion with filing figures.
 | Field(s) | Reason |
 | --- | --- |
 | `have_filings`, `have_extracts`, `have_pdfs` | Null on all 58 sample records |
-| `sort_name` | Populated on 1 of 31 |
-| `score`, `has_subseccd` | Single constant value; no information |
-| `id` | Identical to `ein` on all 31 |
-| `raw_ntee_code` | Identical to `ntee_code` on all 54 non-null |
-| `tax_prd_yr` | Derivable from `tax_prd`; 0 disagreements in 224 filings |
-| `pct_compnsatncurrofcr` | Constant per form type (`0.0` on all 990s, `-0.001` on all others). Carries no real value — see note under Q5 in section 3. |
+| `sort_name` | Populated on 1,589 of 7,957 (20%); `name` is present on all |
+| `score` | Single constant value (`1.0` on all 7,958 search rows); no information |
+| `has_subseccd` | Not constant (`true` on 7,932, `false` on 26) but fully derivable from whether `subseccd` is present; redundant rather than empty |
+| `id` | Identical to `ein` on all 7,957 organizations |
+| `raw_ntee_code` | A search-payload field, not present in the organization detail. Identical to `ntee_code` on all 5,620 non-null search rows |
+| `tax_prd_yr` | Derivable from `tax_prd`; 0 disagreements across all 35,066 filings |
+| `pct_compnsatncurrofcr` | Constant per form type across all 35,066 filings (`0.0` on all 20,108 990s, `-0.001` on all 11,670 990-EZs and all 3,288 990-PFs). Carries no real value — see note under Q5 in section 3. |
 | `careofname`, `sub_name` | Contain named individuals; no question requires them |
 
 **From filings — the shared core.** Only 11 columns exist on all three form types, and
-the four financial fields among them are populated on 100% of all 224 sample filings:
+the four financial fields among them are populated on 100% of all 35,066 filings with
+data — not one null between them:
 `totrevenue`, `totfuncexpns`, `totassetsend`, `totliabend`, plus `ein`, `tax_prd`,
 `tax_prd_yr`, `formtype`, `pdf_url`, `updated` and `pct_compnsatncurrofcr`.
 
@@ -171,40 +200,65 @@ meaningful; the questions use `calendar_date`, `fiscal_year`, `fiscal_quarter`,
 
 ## 1.5 Statistical summary of numerical fields
 
-From the 31-organization sample: 224 filings with financial data.
+Computed on the full 2026-12-10 pull: **35,066 filings with financial data.** These
+figures replace a 31-organization, 224-filing sample that proved unrepresentative; the
+comparison is kept below because it bears on how much any sample of this source can be
+trusted.
 
 | Field | Form | n | min | 25% | median | 75% | max | zeros | negatives |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `totrevenue` | 990 | 128 | -300,125 | 192,970 | 652,514 | 2,262,262 | 66,866,015 | 0 | 1 |
-| `totrevenue` | 990-EZ | 56 | 1,082 | 61,779 | 90,352 | 108,823 | 176,224 | 0 | 0 |
-| `totrevenue` | 990-PF | 40 | -254,213 | 7,164 | 13,452 | 39,816 | 556,413 | 0 | 2 |
-| `totfuncexpns` | 990 | 128 | 361 | 145,467 | 829,428 | 2,223,604 | 77,910,071 | 0 | 0 |
-| `totfuncexpns` | 990-EZ | 56 | 20,560 | 43,488 | 67,196 | 117,738 | 197,759 | 0 | 0 |
-| `totfuncexpns` | 990-PF | 40 | 0 | 23,680 | 37,087 | 336,344 | 483,748 | 1 | 0 |
-| `totassetsend` | 990 | 128 | 5,406 | 380,617 | 1,521,274 | 5,116,817 | 70,306,443 | 0 | 0 |
-| `totassetsend` | 990-EZ | 56 | 226 | 49,485 | 141,080 | 320,394 | 715,498 | 0 | 0 |
-| `totassetsend` | 990-PF | 40 | 1 | 201,980 | 347,062 | 11,999,474 | 16,079,936 | 0 | 0 |
-| `totliabend` | 990 | 128 | 0 | 882 | 40,802 | 965,050 | 54,352,381 | 29 | 0 |
-| `totliabend` | 990-EZ | 56 | 0 | 0 | 0 | 16,625 | 53,132 | 31 | 0 |
-| `totliabend` | 990-PF | 40 | 0 | 1 | 1 | 7,187,122 | 7,995,637 | 2 | 0 |
+| `totrevenue` | 990 | 20,108 | -3,487,543 | 206,825 | 432,486 | 1,316,122 | 2,367,257,223 | 131 | 78 |
+| `totrevenue` | 990-EZ | 11,670 | -212,717 | 29,498 | 63,290 | 104,600 | 952,565 | 329 | 24 |
+| `totrevenue` | 990-PF | 3,288 | -2,649,789 | 7,842 | 46,863 | 205,546 | 73,456,807 | 17 | 66 |
+| `totfuncexpns` | 990 | 20,108 | -1,036,453 | 183,902 | 396,514 | 1,184,077 | 2,269,779,876 | 137 | 6 |
+| `totfuncexpns` | 990-EZ | 11,670 | -1,829 | 25,936 | 58,228 | 98,906 | 1,104,155 | 313 | 2 |
+| `totfuncexpns` | 990-PF | 3,288 | 0 | 11,368 | 53,862 | 205,594 | 9,812,674 | 142 | 0 |
+| `totassetsend` | 990 | 20,108 | -89,255 | 253,935 | 749,054 | 2,353,214 | 2,218,100,975 | 131 | 14 |
+| `totassetsend` | 990-EZ | 11,670 | -56,805 | 19,335 | 58,172 | 148,652 | 747,832 | 69 | 25 |
+| `totassetsend` | 990-PF | 3,288 | 0 | 86,808 | 484,645 | 2,072,268 | 104,480,695 | 2 | 0 |
+| `totliabend` | 990 | 20,108 | -22,264 | 2,377 | 45,866 | 359,948 | 1,084,719,839 | 3,450 | 57 |
+| `totliabend` | 990-EZ | 11,670 | -34,471 | 0 | 0 | 2,254 | 1,324,204 | 7,254 | 22 |
+| `totliabend` | 990-PF | 3,288 | -1,368 | 1 | 1 | 1 | 16,931,807 | 718 | 4 |
 
 Derived measures the client questions depend on:
 
 | Measure | n | min | median | max |
 | --- | --- | --- | --- | --- |
-| Net assets (assets − liabilities) | 224 | -37,694 | 414,350 | 44,880,205 |
-| Months of reserves | 223 | -12.9 | 44.0 | 40,904.2 |
-| Surplus / deficit (revenue − expenses) | 224 | -20,278,160 | 2,572 | 36,350,735 |
+| Net assets (assets − liabilities) | 35,066 | -32,942,012 | 228,075 | 1,706,439,652 |
+| Months of reserves | 34,474 | -178,329.2 | 15.2 | 311,169.7 |
+| Surplus / deficit (revenue − expenses) | 35,066 | -20,278,160 | 4,386 | 170,233,063 |
 
-**What the distributions tell us.** All four financial fields are heavily right-skewed
-— the 990 median revenue is $652k against a maximum of $66.9M, all five largest
-filings belonging to a single organization. Charts will need log scales or filtering
-by size band, or one organization will flatten everything else to a line.
+592 filings report zero total expenses, so no reserves figure can be computed for them;
+the measure returns null rather than dividing by zero. 1,254 filings (3.6%) report
+negative net assets.
 
-Negative revenue is real, not an error: a foundation can lose money on investments,
-and one case is a one-month transitional tax period. Zero liabilities (62 of 224) is
-also real. The 40,904-month reserves figure is a 990-PF with near-zero expenses and is
-the clearest example of why the outlier policy in 1.6 matters.
+**What the distributions tell us.** All four financial fields are heavily right-skewed.
+The 990 median revenue is $432k against a maximum of $2.37 billion — a factor of
+5,500. Charts will need log scales or filtering by size band, or a handful of large
+organizations will flatten everything else to a line. Medians are reported alongside
+means throughout for the same reason.
+
+**How far off the sample was.** Worth recording, because it is the second time in this
+document that a small sample of this source misled badly (see 1.3):
+
+| | 31-org sample | Full pull |
+| --- | --- | --- |
+| 990 median revenue | $652,514 | $432,486 |
+| 990 maximum revenue | $66.9M | $2.37bn |
+| 990 zero-revenue filings | 0 | 131 |
+| 990 negative-revenue filings | 1 | 78 |
+| Median months of reserves | 44.0 | 15.2 |
+
+A small sample of a heavily skewed distribution understates the tail, the floor and the
+frequency of edge cases all at once. The median months-of-reserves figure was out by a
+factor of three, which would have made any "financial health" threshold drawn from it
+meaningless.
+
+Negative values are real, not errors: foundations lose money on investments, and
+one-month transitional tax periods produce tiny or negative figures. Zero liabilities is
+common and genuine — 7,254 of 11,670 990-EZ filings report none. The 311,170-month
+reserves figure is a 990-PF with near-zero expenses and is the clearest example of why
+the outlier policy in 1.6 matters.
 
 ## 1.6 Cleaning methodology
 
@@ -219,12 +273,13 @@ status code and stops the run — a partial pull is never silently treated as co
 
 | Issue | Measured | Handling |
 | --- | --- | --- |
-| `ntee_code` missing | 10 of 31 organizations (32%) | Mapped to `UNKNOWN`, which exists as a row in the category lookup so the foreign key holds |
-| Organizations with no filings | 6 of 31 (19%) | Row retained. All views use `LEFT JOIN` so they are never silently dropped from counts |
-| `pdf_url` missing | 19 of 224 filings (8%) | Stored as null |
-| `accounting_period` missing | 1 of 31 | Recovered from the filing's own `tax_prd` month where possible |
+| `ntee_code` missing | 2,337 of 7,957 organizations (29.4%) | Mapped to `UNKNOWN`, which exists as a row in the category lookup so the foreign key holds |
+| Organizations with no filings at all | 3,711 of 7,957 (46.6%) | Row retained. All views use `LEFT JOIN` so they are never silently dropped from counts |
+| Organizations with no *financial* filing | 4,202 of 7,957 (52.8%) | Row retained for the same reason. This is the dataset's defining characteristic, not an edge case — see 1.3 |
+| `pdf_url` null or empty | 3,129 of 35,066 filings (8.9%) | Stored as null. The column exists on every filing; the value is often absent |
+| `accounting_period` missing | 138 of 7,957 (1.7%) | Recovered from the filing's own `tax_prd` month where possible |
 | Profile fields missing | 3 organizations on a stale IRS extract | `data_source` carried as a quality flag so the pattern is visible rather than appearing random |
-| `nonpfrea` nulls | 48 null, plus 4 empty strings and 8 whitespace-only, of 176 | Empty and whitespace-only strings normalised to null before any comparison |
+| `nonpfrea` nulls | 877 null, plus 1,048 empty strings and 1,140 whitespace-only, of 31,778 (9.6% absent in total) | Empty and whitespace-only strings normalised to null before any comparison. Despite the name, the field appears on 990 and 990-EZ filings, never on the 990-PF |
 
 **Zero, negative and null are kept distinct throughout.** 62 filings have genuinely
 zero liabilities and 3 have negative revenue; conflating any of these with missing
@@ -232,14 +287,22 @@ would corrupt every derived measure.
 
 ### Duplicates
 
-Zero duplicate `(ein, tax_prd)` pairs were found in 224 sample filings, and no period
-appeared in both the with-data and without-data lists. The `(ein, tax_prd)` key
-therefore holds. `updated` is carried as a tiebreaker: should an amended return appear
-in the full pull, the row with the most recent `updated` wins.
+**`(ein, tax_prd)` is not unique, and the full pull is what proved it.** The
+31-organization sample contained no duplicate pairs, so this document previously stated
+that the key held. Across all 35,066 filings with financial data there is exactly one
+collision: EIN `453796556`, period `201412`, which filed **both** a 990-PF and a 990-EZ
+for the same period — two separate documents with two `pdf_url` values, both reporting
+zero revenue. Most likely a misfiling followed by a refiling under the correct form.
 
-Note that `(ein, tax_prd_yr)` is **not** unique — one sample organization filed twice
-in 2011 (periods `201111` and `201112`) when changing its fiscal year. Keying on the
-year rather than the period would silently lose a filing.
+**The key is `(ein, tax_prd, formtype)`**, verified unique across all 35,066 rows. One
+counterexample in 35,066 is enough: a key that holds 99.997% of the time is not a key,
+and the load would fail on insert the first time it met that organization. `updated` is
+carried as a tiebreaker for amended returns.
+
+`(ein, tax_prd_yr)` is **not** unique either, and far less so than the sample suggested:
+34,981 distinct pairs across 35,066 filings, so 85 organization-years carry more than
+one filing — fiscal-year changes producing two short periods inside one calendar year.
+Keying on the year rather than the period would silently lose 85 filings.
 
 Bronze is append-only by design, so the same organization appears in every dated pull.
 Silver reads one pull folder at a time (see 2.5), so this produces no duplication.
@@ -261,13 +324,17 @@ transitional tax period, a foundation with investment losses.
 
 They are handled at presentation rather than in the data: log scales or size banding
 in charts, medians alongside means in aggregates, and ratio measures guarded against
-near-zero denominators (the 40,904-month reserves case). Any measure that could divide
-by zero returns null rather than infinity.
+near-zero denominators (the 311,170-month reserves case). Any measure that could divide
+by zero returns null rather than infinity — 592 filings report zero total expenses and
+so carry no reserves figure at all.
 
-One genuine artefact is corrected: 21 of 40 sample 990-PF filings report `totliabend`
-as exactly `1`, a placeholder rather than one dollar of liabilities — with it in place,
-assets minus liabilities disagrees with the form's own reported net assets by exactly 1
-on every affected row. These are normalised to 0, after which all 40 reconcile.
+One genuine artefact is corrected, and it is much larger than the sample implied:
+**1,861 of 3,288 990-PF filings (56.6%) report `totliabend` as exactly `1`**, a
+placeholder rather than one dollar of liabilities. The median and the 75th percentile of
+that column for that form are both literally `1`, which is how obvious it becomes at
+full scale. With it in place, assets minus liabilities disagrees with the form's own
+reported net assets by exactly 1 on every affected row. A further 15 of 20,108 990
+filings and 14 of 11,670 990-EZ filings carry the same value. All are normalised to 0.
 
 ### Standardisation — API data
 
@@ -277,7 +344,7 @@ on every affected row. These are normalised to 0, after which all 40 reconcile.
 | `tax_prd` is a `YYYYMM` integer | Converted to the last calendar day of that month, as a `DATE` |
 | `ruling_date` always has day `01` | Treated as year-and-month precision |
 | Zero-padded and unpadded forms of the same code (`7` vs `07`) | Leading zeros stripped before comparison |
-| Same measure under different names per form (`totcntrbgfts` / `totcntrbs` / `grscontrgifts`) | Coalesced into one Silver column. The pairs never co-occur in 224 filings, so this is unambiguous |
+| Same measure under different names per form (`totcntrbgfts` / `totcntrbs` / `grscontrgifts`) | Coalesced into one Silver column. Verified unambiguous on all 35,066 filings: each form type uses exactly one of the three names and never a second — 990 uses `totcntrbgfts` (20,108), 990-EZ uses `totcntrbs` (11,670), 990-PF uses `grscontrgifts` (3,288), with zero co-occurrences |
 | Same measure typed differently per form (`unrelbusinccd` is `Y`/`N` text, `unrelbusincd` is `0`/`1`) | Normalised to boolean |
 | `address` in uppercase, `name` and `city` in title case | Left as-is; cased on display only |
 | ZIP+4 and 5-digit forms both present | Stored whole; first five used for grouping |
@@ -522,15 +589,16 @@ source's structure rather than any particular question's shape.
 | Table | Grain | Key |
 | --- | --- | --- |
 | `organization` | one nonprofit | `ein` |
-| `filing` | one return, one organization, one period | `(ein, tax_prd)` |
+| `filing` | one return, one organization, one period, one form type | `(ein, tax_prd, formtype)` |
 | `ntee_category`, `subsection`, `foundation_type`, `form_type` | one code | the code |
 | `calendar` | one date | `calendar_date` |
 
 `organization` → `filing` is one-to-many. Organizations with zero filings are retained.
 
-**Key choice.** `(ein, tax_prd)` is the natural key: one return per organization per
-period, verified across 224 sample filings. Silver keeps the real key so the data stays
-self-describing; Gold introduces surrogate keys.
+**Key choice.** `(ein, tax_prd, formtype)` is the natural key, verified unique across
+all 35,066 filings in the full pull. `(ein, tax_prd)` was the original choice and is
+wrong: one organization filed two form types for the same period (1.6). Silver keeps the
+real key so the data stays self-describing; Gold introduces surrogate keys.
 
 **Known 3NF exception:** `zipcode` determines `city`, a transitive dependency. Left
 unnormalised deliberately — a ZIP-to-city table adds a join and answers no question.
@@ -539,17 +607,27 @@ unnormalised deliberately — a ZIP-to-city table adds a join and answers no que
 set, and the 990-PF shares nothing with the other two. A single `filing` table holding
 all 207 columns would be mostly empty by construction. Instead:
 
-| Table | Holds | Projected rows |
+| Table | Holds | Rows |
 | --- | --- | --- |
-| `filing` | the shared core plus coalesced common measures | ~95,000 |
-| `filing_990` | the 45 columns only the 990 populates | ~33,000 |
-| `filing_990ez` | the 24 only the 990-EZ populates | ~14,000 |
-| `filing_990pf` | the 115 only the 990-PF populates | ~10,000 |
-| `filing_public_support` | the 12 shared by 990 and 990-EZ (public support test) | ~47,000 |
+| `filing` | the shared core plus coalesced common measures | 57,458 |
+| `filing_990` | the 45 columns only the 990 populates | 20,108 |
+| `filing_990ez` | the 24 only the 990-EZ populates | 11,670 |
+| `filing_990pf` | the 115 only the 990-PF populates | 3,288 |
+| `filing_public_support` | the 12 shared by 990 and 990-EZ (public support test) | 31,778 |
 
-Each keyed on `(ein, tax_prd)` and referencing `filing`. This keeps every column the
-API returns without producing a table nobody can read, and it is the normalised way to
-model a thing that arrives in variants.
+Row counts are actuals from the 2026-12-10 pull, not projections. `filing` holds both
+kinds of filing: 35,066 with financial data and 22,392 without.
+
+Each keyed on `(ein, tax_prd, formtype)` and referencing `filing`. This keeps every
+column the API returns without producing a table nobody can read, and it is the
+normalised way to model a thing that arrives in variants.
+
+The 11-column shared core was first found in the 31-organization sample and **held
+exactly on the full pull**: `ein`, `formtype`, `tax_prd`, `tax_prd_yr`, `totrevenue`,
+`totfuncexpns`, `totassetsend`, `totliabend`, `pct_compnsatncurrofcr`, `pdf_url` and
+`updated` are present on all 35,066 filings with data, and nothing else is. Unlike the
+volume projections, this part of the sample generalised — structure is stable across a
+source where magnitudes are not.
 
 **Note:** the submitted draft 1 ERD shows the single-table form. The subtype split was
 decided after submission and will appear in the final version.
@@ -626,10 +704,35 @@ it, a completed earlier pull would make a new, empty folder appear finished.
 `RESUME_DATE` in the notebook pins a run to an earlier date so an interrupted pull is
 resumed into its original folder rather than started fresh.
 
-**Completeness.** `manifest.json` records what the pull attempted and achieved. Silver
-reads a named pull folder and refuses to run if its manifest reports an incomplete pull.
-Each Silver build therefore draws from exactly one snapshot — never a mixture of two
-dates.
+**Completeness.** `manifest.json` records what the pull attempted and achieved. It
+carries a `complete` flag and a `checks` object naming each of the four conditions
+behind it:
+
+| Check | Asks |
+| --- | --- |
+| `search_pages_match` | are all search pages on disk? |
+| `org_files_match` | do organization files plus known-missing equal attempted? |
+| `source_count_match` | does the number attempted equal the API's reported total? |
+| `full_run` | was `max_orgs` 0, i.e. a real pull and not a capped test? |
+
+**`complete` is `false` for the 2026-12-10 pull, and will be false for every future
+pull**, because `source_count_match` fails permanently: 7,957 attempted against 7,958
+reported, the one organization lost to unstable pagination (1.10). The flag was left
+strict rather than loosened, so the gap stays visible in the manifest instead of being
+papered over. The alternative — redefining the check against the EINs actually found
+— would have made the flag pass while hiding a real property of the source.
+
+**Silver must therefore not gate on `complete`.** Doing so would reject every pull ever
+made. Silver gates on `checks.org_files_match` and `checks.full_run`, the two that detect
+a genuinely broken or truncated pull, and ignores `source_count_match`.
+
+Keeping that tolerance in the loader rather than in `write_manifest` is deliberate:
+ingest records facts, Silver applies policy. If the pagination gap ever widens from 1 to
+400, Silver refuses on its own and no ingest code changes. Each Silver build still draws
+from exactly one snapshot — never a mixture of two dates.
+
+A reader of a single boolean cannot tell a one-organization source quirk from a crash at
+organization 3,000. The named checks exist so that distinction survives into the record.
 
 The calendar CSV is copied into each pull folder rather than referenced in place, so a
 snapshot stays self-contained and reproducible even if the file is later revised.
@@ -641,14 +744,32 @@ input file or table, output file or table, a description of the action, and who
 performed it. API calls must record what was requested and how many records returned.
 
 **Current state.** `logs/ledger.jsonl` covers the API-call half: timestamp, what was
-requested (kind and item), HTTP status, record count. It does not yet carry the
-operator, and no transformation log exists for the Silver, Gold or SQL-load stages.
+requested (kind and item), HTTP status, record count. The operator is recorded once per
+pull in `manifest.json` rather than on every ledger line: `performed_by` from
+`cfg["run"]`, falling back to the OS account, which is recorded separately as `ran_as` so
+that an unset name is detectable rather than silently substituted. No transformation log
+exists yet for the Silver, Gold or SQL-load stages.
 
-**Planned.** Extend the ledger schema with `actor` (from `cfg["run"]["performed_by"]`,
-already present in the config and currently unused), `input` and `output` paths, and
+Log lines carry the full date as well as the time. A 54-minute pull started late in the
+evening can cross midnight, and with the time alone the ordering of its lines would be
+ambiguous; the date also lines them up against the ledger's ISO timestamps.
+
+**Planned.** Extend the ledger schema with `actor`, `input` and `output` paths, and
 `action`. The same `ledger()` helper serves all four stages, producing one append-only
-log across the whole pipeline. Bronze records every run, as the brief requires,
-including re-runs.
+log across the whole pipeline. Bronze records every run, as the brief requires, including
+re-runs.
+
+**Ledger contract — `item` types.** `load_done` compares `item` values by Python
+equality, and the two producers write different types into the same field: search rows
+write integers (page numbers), organization rows write strings (EINs, leading zeros
+preserved). This works because each consumer compares like with like, but nothing
+enforces it. Changing either producer's type would break resume **silently** — no
+error, no crash; the set simply never matches and the pull repeats work it has already
+done.
+
+EINs must never be cast to `int`: `int("030308979")` is `30308979` and the leading zero
+is gone for good. Any future normalisation of this field casts to `str`, which is
+lossless for both page numbers and EINs.
 
 ## 2.7 Idempotency
 
@@ -719,3 +840,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-09 | First version. |
 | 2026-12-09 | Business calendar changed from an API to a supplied CSV. Added its cleaning plan (1.6), revised 1.1, 1.8, 1.9, 2.1, 2.4, 2.5. Added the nine client questions and a proposed set of four (section 3). |
 | 2026-12-10 | Search half of the Bronze pull run: 319 of 319 pages. Added 1.10 recording the unstable-pagination limitation and the one organization lost to it. Added the finding that organization names are not unique (1.6). Updated build status and 1.3 with real figures. |
+| 2026-12-10 | Organization half of the Bronze pull run: 7,957 of 7,957, all HTTP 200, 51m30s, 87 MB. Bronze complete. Replaced every sample-based projection in 1.3 and 1.5 with actuals from 35,066 filings, and recorded that 52.8% of Vermont nonprofits have no financial filing at all — the answerable population is 3,755, not 7,958. Corrected the `filing` primary key to `(ein, tax_prd, formtype)` after the full pull disproved `(ein, tax_prd)` (1.6, 2.2). Replaced projected Silver row counts with actuals (2.2). Documented the `manifest.json` `checks` object, why `complete` is permanently false, and that Silver must not gate on it (2.5). Added the ledger `item` type contract and the `int`-cast hazard (2.6). Revised the `totliabend` placeholder figure from 21 of 40 to 1,861 of 3,288 and the usable year range to 2011–2024 within an observed 2003–2025. |
