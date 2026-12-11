@@ -16,11 +16,12 @@
 | `src/ingest.py` — `load_done` | Complete |
 | `src/ingest.py` — `pull_search_pages` | Complete, run 2026-12-10 |
 | `src/ingest.py` — `read_eins`, `pull_organizations`, `write_manifest` | Complete, run 2026-12-10 |
-| Business calendar ingestion | Not started |
+| Business calendar ingestion | Complete, run 2026-12-10 |
 | Bronze: search pages | 319 of 319 saved, 2026-12-10 |
 | Bronze: organizations | 7,957 of 7,957 saved, 2026-12-10 |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
-| `02_bronzeToSilver.ipynb` | Not started |
+| `02a_bronzeToSilver.ipynb` | Not started |
+| `02b_calendarToSilver.ipynb` | Scaffolded 2026-12-11, steps from 1.6 |
 | Silver model decision | One wide `filing` table, 2026-12-11 (2.2) |
 | Gold design and ERD | Not started |
 | SQL views and analysis | Not started |
@@ -561,7 +562,8 @@ flowchart TD
     API -->|01_Ingest.ipynb| BRONZE
     CAL -->|01_Ingest.ipynb| BRONZE
     BRONZE["<b>Bronze</b> — local files<br/>raw JSON + the CSV byte-for-byte<br/>dated pull folders, append-only"]
-    BRONZE -->|02_bronzeToSilver.ipynb| SILVER
+    BRONZE -->|02a_bronzeToSilver.ipynb| SILVER
+    BRONZE -->|02b_calendarToSilver.ipynb| SILVER
     SILVER["<b>Silver</b> — local files<br/>cleaned, typed, near-3NF<br/>organization, filing, subtypes, lookups, calendar"]
     SILVER -->|03_silverToGold.ipynb| GOLD
     GOLD["<b>Gold</b> — local files<br/>star schema: fact + dimensions"]
@@ -571,6 +573,12 @@ flowchart TD
     VIEWS --> ANALYSIS["SQL analysis script<br/>answers the questions"]
     VIEWS --> CHARTS["05_analytics.ipynb<br/>charts, reads views only"]
 ```
+
+**Silver is built by two notebooks, not one.** `02a` handles the ProPublica data and
+`02b` the HR calendar. They share no cleaning logic — different shapes, different
+defects, different output tables — and neither depends on the other, so either can be
+re-run alone when only one source changes. The letters rather than sequential numbers
+are deliberate: they are peers at one stage, not steps in a chain.
 
 Shared helpers live in `src/utils.py` (config, logging, ledger, HTTP session, atomic
 file writes) and `src/ingest.py` (the pull steps). Notebooks orchestrate; modules
@@ -679,7 +687,8 @@ Project_1/
 │   ├── utils.py                config, logger, ledger, session, atomic writes
 │   └── ingest.py               pull steps
 ├── 01_Ingest.ipynb
-├── 02_bronzeToSilver.ipynb
+├── 02a_bronzeToSilver.ipynb     ProPublica data
+├── 02b_calendarToSilver.ipynb   HR calendar
 ├── 03_silverToGold.ipynb
 ├── 04_goldToSql.sql
 ├── 05_analytics.ipynb
@@ -888,3 +897,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-10 | Organization half of the Bronze pull run: 7,957 of 7,957, all HTTP 200, 51m30s, 87 MB. Bronze complete. Replaced every sample-based projection in 1.3 and 1.5 with actuals from 35,066 filings, and recorded that 52.8% of Vermont nonprofits have no financial filing at all — the answerable population is 3,755, not 7,958. Corrected the `filing` primary key to `(ein, tax_prd, formtype)` after the full pull disproved `(ein, tax_prd)` (1.6, 2.2). Replaced projected Silver row counts with actuals (2.2). Documented the `manifest.json` `checks` object, why `complete` is permanently false, and that Silver must not gate on it (2.5). Added the ledger `item` type contract and the `int`-cast hazard (2.6). Revised the `totliabend` placeholder figure from 21 of 40 to 1,861 of 3,288 and the usable year range to 2011–2024 within an observed 2003–2025. |
 | 2026-12-11 | Deleted the dead `on_rerun` key from `config.toml`. Chose one wide `filing` table over the five-table subtype split and recorded the trade-off, what it costs in query discipline, and that Gold still denormalises to a star schema (2.2). |
 | 2026-12-11 | Calendar ingestion built and run. `ingest_calendar` copies the file byte-for-byte into `Bronze/hr/<date>/calendar/` with an atomic write and ledgers its size and SHA-256. Recorded that the file carries a UTF-8 byte-order mark and must be read with `utf-8-sig` in Silver (1.6). Gave each source its own Bronze tree, corrected the folder diagram, and documented why `Bronze/hr/` is tracked while `Bronze/propublica/` is not (2.4). `config/config.toml` is now gitignored, with `config.example.toml` as the committed template. |
+| 2026-12-11 | Split the Silver build in two: `02a_bronzeToSilver.ipynb` for the ProPublica data and `02b_calendarToSilver.ipynb` for the HR calendar, as peers at one stage rather than steps in a chain. Scaffolded `02b` with the ten cleaning steps from 1.6, and flagged the open decision on the three absent calendar dates. Updated the architecture diagram, folder tree and build status. |

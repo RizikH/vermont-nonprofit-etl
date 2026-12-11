@@ -14,7 +14,8 @@ across 2011–2024.
 | Stage | Notebook / script | What it does |
 | --- | --- | --- |
 | Ingest | `01_Ingest.ipynb` | Pages the search endpoint, then calls each EIN. Saves raw JSON to Bronze. |
-| Clean | `02_bronzeToSilver.ipynb` | Flattens, types, deduplicates and normalises into Silver tables. |
+| Clean | `02a_bronzeToSilver.ipynb` | Flattens, types, deduplicates and normalises the API data into Silver tables. |
+| Clean | `02b_calendarToSilver.ipynb` | Cleans the HR business calendar into the Silver calendar table. |
 | Shape | `03_silverToGold.ipynb` | Denormalises Silver into a star schema. |
 | Load | `04_goldToSql.sql` | Loads Gold into SQL Server. |
 | Analyse | `05_analytics.ipynb` | Reads the SQL views and builds the charts. |
@@ -81,7 +82,8 @@ pip install -r requirements.txt
 Copy `.env.example` to `.env` and fill in the database URL, then
 `config/config.example.toml` to `config/config.toml` and edit the two values marked
 `EDIT THIS`: the path to the business calendar on your machine, and optionally your name
-for the manifest. Then run the notebooks in numeric order, each top to bottom.
+for the manifest. Then run the notebooks in numeric order, each top to bottom. `02a` and
+`02b` are independent of each other and can run in either order.
 
 ## Source
 
