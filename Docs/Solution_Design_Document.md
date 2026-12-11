@@ -21,6 +21,7 @@
 | Bronze: organizations | 7,957 of 7,957 saved, 2026-12-10 |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
 | `02_bronzeToSilver.ipynb` | Not started |
+| Silver model decision | One wide `filing` table, 2026-12-11 (2.2) |
 | Gold design and ERD | Not started |
 | SQL views and analysis | Not started |
 | `05_analytics.ipynb` | Not started |
@@ -603,24 +604,36 @@ real key so the data stays self-describing; Gold introduces surrogate keys.
 **Known 3NF exception:** `zipcode` determines `city`, a transitive dependency. Left
 unnormalised deliberately — a ZIP-to-city table adds a join and answers no question.
 
-**Form-type subtypes.** Beyond the core 11 columns, each IRS form populates a different
-set, and the 990-PF shares nothing with the other two. A single `filing` table holding
-all 207 columns would be mostly empty by construction. Instead:
+**Form-type variants: one wide `filing` table.** Beyond the 11-column shared core each
+IRS form populates a different subset of the 207 columns, and the 990-PF shares nothing
+outside that core with the other two. Two models were considered:
 
-| Table | Holds | Rows |
+| | Five subtype tables | One wide table (chosen) |
 | --- | --- | --- |
-| `filing` | the shared core plus coalesced common measures | 57,458 |
-| `filing_990` | the 45 columns only the 990 populates | 20,108 |
-| `filing_990ez` | the 24 only the 990-EZ populates | 11,670 |
-| `filing_990pf` | the 115 only the 990-PF populates | 3,288 |
-| `filing_public_support` | the 12 shared by 990 and 990-EZ (public support test) | 31,778 |
+| Tables | `filing` plus `filing_990`, `filing_990ez`, `filing_990pf`, `filing_public_support` | `filing` alone |
+| Columns retained | all 207 | all 207 |
+| Nulls | few | many, by construction |
+| Normalisation | 3NF-correct for a variant type | not normalised across variants |
+| Build cost | five schemas, five loads, Gold joining five | one of each |
+| Matches draft 1 ERD | no — would need rework | yes |
 
-Row counts are actuals from the 2026-12-10 pull, not projections. `filing` holds both
-kinds of filing: 35,066 with financial data and 22,392 without.
+**Chosen: one wide table**, 57,458 rows (35,066 with financial data, 22,392 without),
+keyed on `(ein, tax_prd, formtype)`.
 
-Each keyed on `(ein, tax_prd, formtype)` and referencing `filing`. This keeps every
-column the API returns without producing a table nobody can read, and it is the
-normalised way to model a thing that arrives in variants.
+Both options retain every column the API returns, so the instruction to keep anything
+with value does not distinguish them. The decision was made on build time against a
+fixed presentation date. The subtype split is recorded here as the better model and the
+one to adopt if this were going to production rather than to a four-day deadline.
+
+**What the choice costs.** The table is sparse: a 990-EZ row leaves all 115
+990-PF-only columns null, and the reverse. Any query touching a form-specific column
+must filter on `formtype` first, and no column outside the shared core can be assumed
+populated. The 11 core columns and the three coalesced measures (1.6) are the only
+fields safe to read without checking form type.
+
+Denormalisation into a star schema still happens at Gold (2.3), as the medallion pattern
+intends. A wide Silver table makes that easier rather than harder: the fact table is
+built by selecting from one source instead of joining five.
 
 The 11-column shared core was first found in the 31-organization sample and **held
 exactly on the full pull**: `ein`, `formtype`, `tax_prd`, `tax_prd_yr`, `totrevenue`,
@@ -629,8 +642,8 @@ exactly on the full pull**: `ein`, `formtype`, `tax_prd`, `tax_prd_yr`, `totreve
 volume projections, this part of the sample generalised — structure is stable across a
 source where magnitudes are not.
 
-**Note:** the submitted draft 1 ERD shows the single-table form. The subtype split was
-decided after submission and will appear in the final version.
+**Note:** draft 1 of the ERD, submitted 2026-12-03, already shows this single-table
+form, so Silver needs no ERD rework.
 
 ## 2.3 Gold layer design
 
@@ -841,3 +854,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-09 | Business calendar changed from an API to a supplied CSV. Added its cleaning plan (1.6), revised 1.1, 1.8, 1.9, 2.1, 2.4, 2.5. Added the nine client questions and a proposed set of four (section 3). |
 | 2026-12-10 | Search half of the Bronze pull run: 319 of 319 pages. Added 1.10 recording the unstable-pagination limitation and the one organization lost to it. Added the finding that organization names are not unique (1.6). Updated build status and 1.3 with real figures. |
 | 2026-12-10 | Organization half of the Bronze pull run: 7,957 of 7,957, all HTTP 200, 51m30s, 87 MB. Bronze complete. Replaced every sample-based projection in 1.3 and 1.5 with actuals from 35,066 filings, and recorded that 52.8% of Vermont nonprofits have no financial filing at all — the answerable population is 3,755, not 7,958. Corrected the `filing` primary key to `(ein, tax_prd, formtype)` after the full pull disproved `(ein, tax_prd)` (1.6, 2.2). Replaced projected Silver row counts with actuals (2.2). Documented the `manifest.json` `checks` object, why `complete` is permanently false, and that Silver must not gate on it (2.5). Added the ledger `item` type contract and the `int`-cast hazard (2.6). Revised the `totliabend` placeholder figure from 21 of 40 to 1,861 of 3,288 and the usable year range to 2011–2024 within an observed 2003–2025. |
+| 2026-12-11 | Deleted the dead `on_rerun` key from `config.toml`. Chose one wide `filing` table over the five-table subtype split and recorded the trade-off, what it costs in query discipline, and that Gold still denormalises to a star schema (2.2). |
