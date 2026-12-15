@@ -3,7 +3,7 @@
 **Project:** Project 1: Financial Data Pipeline
 **Client:** Nonprofit Financial Health (ProPublica Nonprofit Explorer API)
 **Engineer:** Rizik Haddad
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-14
 
 > Living document. Updated as the pipeline is built; the version submitted with the
 > final project describes what was actually built, not what was planned.
@@ -24,9 +24,12 @@
 | `02b_calendarToSilver.ipynb` | Built and run 2026-12-12 |
 | Silver model decision | One wide `filing` table, 2026-12-11 (2.2) |
 | Gold design and ERD | Designed 2026-12-14 (2.3), diagram in `Docs/02_goldDiagram.png` |
-| `03_silverToGold.ipynb` | Built 2026-12-14 |
-| SQL views and analysis | Not started |
-| `05_analytics.ipynb` | Not started |
+| `03_silverToGold.ipynb` | Built and run 2026-12-14 |
+| `04_goldToSql.sql`: tables, columnstore index, four views | Built and run 2026-12-14 (2.8) |
+| `04_goldToSql.ipynb`: loads Gold into SQL Server | Built and run 2026-12-14 |
+| `05_analytics.ipynb` | Built 2026-12-14, five charts |
+| SQL lookup tables | Not started |
+| SQL analysis script | Not started |
 
 ---
 
@@ -480,6 +483,19 @@ calendar day of its month, and all three gaps fall mid-month (2019-08-15, 2021-0
 of the supplied file; filling them would invent business-day and holiday values that no
 source supports, and nothing in this project joins on a mid-month date.
 
+### How the standards were applied in the build
+
+- **Standard 5 is enforced on filings with financial data only.** The Silver build found
+  47 filings dated 1990 to 1999. None has financial data, and they would also fall before
+  the calendar's first date. They stay in Silver, because the instructor's rule is to keep
+  anything with value unless there is a stated reason to drop it, and the build logs how
+  many there are (47).
+- **Standard 9 is not coded in `02a`.** The notebook gates on the manifest's
+  `org_files_match` and `full_run` checks instead (2.5), because `complete` is
+  permanently false for the reason in 1.10.
+- **Standard 12 is checked at Gold,** where the calendar is joined: all 35,066 filings
+  with data match a calendar date.
+
 ## 1.8 Combining the two sources
 
 The nonprofit data alone cannot answer question 9, and would answer question 7
@@ -564,6 +580,32 @@ investigated rather than accepted.
 
 ---
 
+## 1.11 What the Silver build found
+
+Things the build turned up that the exploration did not, recorded so they are not
+rediscovered.
+
+- **Everything is read as text first.** Letting pandas guess types would turn `ein` and
+  `tax_prd` into numbers and damage them. Silver reads the raw JSON with integers and
+  decimals kept as text, then converts the columns that should be numbers on purpose. Whole-number money columns become nullable integers, so a missing value
+  does not turn the column into floats.
+- **EINs arrive as integers in the JSON,** so 2,958 of 7,957 lost their leading zero.
+  They are padded back to nine characters, and never cast to a number (2.6).
+- **`tax_pd` is a trap column.** It sits one letter from `tax_prd`, is empty in every
+  row, and is dropped. `tax_prd` stays as text (`202406`), and a month-end date,
+  `tax_prd_end`, is added beside it for the calendar join.
+- **Silver and Gold are CSV files,** chosen over parquet because it needs no extra
+  library and matches the brief's "structured files". A CSV forgets types, so the Gold
+  build re-declares them when it reads Silver.
+- **The calendar needed repairs, not just cleaning.** Besides the structural rows and the
+  mixed date formats in 1.6, the cleaning also treats `NULL` and `-` as nulls, removes
+  thousands separators from `business_day_index`, and accepts a sixth date format
+  (`31-Dec-2012`). Validation then caught real errors in the supplied file: `day_of_week`
+  wrong on 8 rows, `fiscal_year` wrong on 7 July 2017 rows, and single wrong or blank
+  values in `calendar_year`, `calendar_month`, `fiscal_quarter` (2) and
+  `fiscal_period_name`. Each is rebuilt from `calendar_date` using the July-to-June
+  fiscal rule, after confirming the rule holds on every other row.
+
 # 2. Proposed Solution
 
 ## 2.1 Architecture
@@ -577,12 +619,12 @@ flowchart TD
     BRONZE["<b>Bronze</b>: local files<br/>raw JSON + the CSV byte-for-byte<br/>dated pull folders, append-only"]
     BRONZE -->|02a_bronzeToSilver.ipynb| SILVER
     BRONZE -->|02b_calendarToSilver.ipynb| SILVER
-    SILVER["<b>Silver</b>: local files<br/>cleaned, typed, near-3NF<br/>organization, filing, subtypes, lookups, calendar"]
+    SILVER["<b>Silver</b>: local CSV files<br/>cleaned, typed, near-3NF<br/>organization, filing, subtypes, lookups, calendar"]
     SILVER -->|03_silverToGold.ipynb| GOLD
-    GOLD["<b>Gold</b>: local files<br/>star schema: fact + dimensions"]
-    GOLD -->|04_goldToSql.sql| SQL
+    GOLD["<b>Gold</b>: local CSV files<br/>star schema: fact + dimensions"]
+    GOLD -->|04_goldToSql.sql + .ipynb| SQL
     SQL["<b>SQL Server</b><br/>tables + lookup tables"]
-    SQL --> VIEWS["3+ views<br/>one or more per client question"]
+    SQL --> VIEWS["4 views<br/>one per client question"]
     VIEWS --> ANALYSIS["SQL analysis script<br/>answers the questions"]
     VIEWS --> CHARTS["05_analytics.ipynb<br/>charts, reads views only"]
 ```
@@ -752,7 +794,7 @@ erDiagram
 
 The Gold build stops if a key repeats, if a filing has no organization or no date, or if a money figure is missing.
 
-Whether to add a clustered columnstore index on `fact_filing` is left to the SQL Server load step. At about 35,000 rows no measurable difference is expected, and that will be stated rather than claimed as a benefit.
+`fact_filing` carries a clustered columnstore index in SQL Server (2.8). At about 35,000 rows no measurable speed difference is expected. It is there because it is the standard shape for a fact table and would matter at larger volumes, and that is stated here rather than claimed as a benefit.
 
 ---
 
@@ -772,7 +814,8 @@ Project_1/
 ├── 02a_bronzeToSilver.ipynb     ProPublica data
 ├── 02b_calendarToSilver.ipynb   HR calendar
 ├── 03_silverToGold.ipynb
-├── 04_goldToSql.sql
+├── 04_goldToSql.sql            tables, columnstore index, views
+├── 04_goldToSql.ipynb          loads Gold into SQL Server
 ├── 05_analytics.ipynb
 ├── Bronze/
 │   ├── sample/                 exploration pull, 2026-12-01
@@ -792,6 +835,8 @@ Project_1/
 └── Docs/
     ├── Solution_Design_Document.md
     ├── 01_silverDiagram.dbml
+    ├── 02_goldDiagram.dbml
+    ├── 02_goldDiagram.png
     └── Silver_Data_Dictionary.pdf
 ```
 
@@ -918,6 +963,50 @@ Database portability is maintained by using SQLAlchemy with a single connection 
 in `.env`, and standard SQL, so retargeting from SQL Server to PostgreSQL is a
 configuration change.
 
+## 2.8 SQL Server layer
+
+`04_goldToSql.sql` rebuilds the database objects from nothing. It drops the three tables
+if they exist, creates them, adds the columnstore index, and creates the views. Running
+it empties the tables, so `04_goldToSql.ipynb` is run straight after to fill them. The
+notebook reads the three Gold CSV files and appends them with the dimensions first and
+the fact table last, because the fact table points to both.
+
+| Object | Detail |
+| --- | --- |
+| `dim_organization` | Primary key `org_key`, unique `ein` (`CHAR(9)`), name, city, NTEE category and category name |
+| `dim_date` | Primary key `date_key` (for example `20240630`), unique `calendar_date`, calendar and fiscal fields |
+| `fact_filing` | Primary key `filing_key` (nonclustered), foreign keys to both dimensions, unique `(org_key, tax_prd, form_name)`, money columns as `BIGINT` |
+| `cci_fact_filing` | Clustered columnstore index on `fact_filing`. The primary key is made nonclustered so the columnstore can be the table's clustered index |
+
+| View | Question | What it returns |
+| --- | --- | --- |
+| `vw_largest_by_latest_year` | Q1 | One row per organization: its newest filing's revenue and assets |
+| `vw_consecutive_deficit_years` | Q3 | One row per pair of back-to-back fiscal years that both ran a deficit |
+| `vw_months_of_reserves` | Q6 | Net assets divided by one month of spending, newest filing, for organizations with spending above zero |
+| `vw_filing_fiscal_year` | Q9 | One row per filing with its fiscal year, fiscal period and period-end month |
+
+"Newest filing per organization" is found with `MAX(date_key)` in a common table
+expression. A `ROW_NUMBER()` version was tried first and ran noticeably slower on the
+development machine, so the simpler form was kept.
+
+The connection is one SQLAlchemy URL in `.env`. The analytics notebook reads only the
+views, and passes any values to SQL as parameters rather than building them into the text.
+
+**Known gaps, not yet built:**
+
+- **Lookup tables.** The brief requires lookup tables for coded values. Form name and
+  NTEE category name are currently folded into the fact and organization tables (2.3),
+  and no separate lookup tables exist in SQL Server yet.
+- **SQL analysis script.** The brief requires a saved script of queries that answer the
+  questions in SQL. The views exist, but the script does not.
+- **The load notebook is not idempotent on its own.** Run twice without the `.sql` file
+  in between, it fails on duplicate keys instead of replacing the rows (2.7). The `.sql`
+  file followed by the notebook is repeatable.
+
+**Analysis range.** The views use every year in the data. Section 1.3 says analysis
+bounds on 2011 to 2024 and treats 2025 as incomplete, and the Q3 chart shows very small
+bars before 2012 and in 2026 for that reason. Whether to bound the views is undecided.
+
 ---
 
 # 3. Use Case
@@ -982,3 +1071,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-11 | Split the Silver build in two: `02a_bronzeToSilver.ipynb` for the ProPublica data and `02b_calendarToSilver.ipynb` for the HR calendar, as peers at one stage rather than steps in a chain. Scaffolded `02b` with the ten cleaning steps from 1.6, and flagged the open decision on the three absent calendar dates. Updated the architecture diagram, folder tree and build status. |
 | 2026-12-11 | Scaffolded `02a_bronzeToSilver.ipynb` with its twelve steps and a setup cell that gates on `checks.org_files_match` and `checks.full_run` rather than `complete`, as 2.5 requires. Corrected 1.4, which still described form-specific columns going into subtype tables after 2.2 chose a single wide table, and refreshed its column counts from the full pull (990 populates 67, not 68). Corrected quality standard 3 to the three-column key. Settled the three absent calendar dates: left as gaps, since all three fall mid-month and `tax_prd` is always a month-end, so standards 11 and 12 do not conflict (1.7). |
 | 2026-12-14 | Designed the Gold layer (2.3): one fact table, `fact_filing`, and two dimensions, `dim_organization` and `dim_date`, holding only what questions 1, 3, 6 and 9 need. Added the star diagram (`Docs/02_goldDiagram.png`, source `Docs/02_goldDiagram.dbml`). The earlier four-dimension sketch folded the form type and category tables into the fact and organization tables. Updated build status. |
+| 2026-12-14 | Built and ran the SQL layer and analytics: `04_goldToSql.sql` (three tables, clustered columnstore index on the fact table, four views), `04_goldToSql.ipynb` (loads the Gold CSVs) and `05_analytics.ipynb` (five charts reading the views). Added 2.8, a section under 1.7 on how the standards were applied, and 1.11 (what the Silver build found). Updated the architecture diagram and folder structure. Recorded the known gaps: lookup tables, the SQL analysis script, and the non-idempotent load notebook. |

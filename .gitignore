@@ -1,4 +1,4 @@
-# Secrets — never commit
+# Secrets: never commit
 .env
 .env.*
 !.env.example
@@ -16,7 +16,7 @@ __pycache__/
 venv/
 env/
 
-# Pipeline data — large and regenerable from code + the API.
+# Pipeline data: large and regenerable from code + the API.
 # Bronze/sample/ IS tracked: it is the evidence behind the statistics in the SDD.
 Bronze/propublica/
 Silver/

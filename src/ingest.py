@@ -41,7 +41,7 @@ def pull_search_pages(cfg, session, search_url, search_dir, run_date, log):
     done = load_done(cfg, "search", run_date)
     saved = skipped = 0
 
-    # Page 0 first — its envelope tells us how many pages exist.
+    # Page 0 first: its envelope tells us how many pages exist.
     first = fetch_json(session, cfg, search_url, {"state[id]": state, "page": 0})
 
     num_pages = first["num_pages"]
