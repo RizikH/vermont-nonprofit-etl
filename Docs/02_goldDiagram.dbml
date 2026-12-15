@@ -1,0 +1,46 @@
+Table fact_filing {
+  filing_key int [pk, note: 'one row per filing']
+  org_key int [not null, note: 'points to dim_organization']
+  date_key int [not null, note: 'points to dim_date, the period end date']
+  form_name varchar(6) [not null, note: '990, 990-EZ or 990-PF']
+  tax_prd varchar(6) [not null, note: 'period as text, like 202406']
+  revenue bigint [not null]
+  expenses bigint [not null]
+  surplus bigint [not null, note: 'revenue minus expenses']
+  assets bigint [not null]
+  liabilities bigint [not null]
+  net_assets bigint [not null, note: 'assets minus liabilities']
+
+  indexes {
+    (org_key, tax_prd, form_name) [unique]
+  }
+
+  Note: 'Fact table. Only filings that have money figures (35,066 rows).'
+}
+
+Table dim_organization {
+  org_key int [pk, note: 'simple number key']
+  ein varchar(9) [unique, not null, note: 'the nonprofit ID, kept as text']
+  name varchar(255) [not null]
+  city varchar(100)
+  ntee_category varchar(7) [note: 'a letter, or UNKNOWN']
+  ntee_category_name varchar(100)
+
+  Note: 'One row per nonprofit that has at least one filing with figures (3,755 rows).'
+}
+
+Table dim_date {
+  date_key int [pk, note: 'the date as a number, like 20240630']
+  calendar_date date [unique, not null]
+  calendar_year int
+  calendar_month int
+  fiscal_year int [note: 'July to June fiscal year']
+  fiscal_quarter int
+  fiscal_period int
+  fiscal_period_name varchar(10) [note: 'like FY2024-P12']
+
+  Note: 'One row per period end date that a filing uses (195 rows).'
+}
+
+Ref: fact_filing.org_key > dim_organization.org_key
+Ref: fact_filing.date_key > dim_date.date_key

@@ -20,10 +20,11 @@
 | Bronze: search pages | 319 of 319 saved, 2026-12-10 |
 | Bronze: organizations | 7,957 of 7,957 saved, 2026-12-10 |
 | Silver ERD | Draft 1 submitted 2026-12-03 |
-| `02a_bronzeToSilver.ipynb` | Scaffolded 2026-12-11, steps from 1.4, 1.6 and 1.7 |
-| `02b_calendarToSilver.ipynb` | Scaffolded 2026-12-11, steps from 1.6 |
+| `02a_bronzeToSilver.ipynb` | Built and run 2026-12-12 |
+| `02b_calendarToSilver.ipynb` | Built and run 2026-12-12 |
 | Silver model decision | One wide `filing` table, 2026-12-11 (2.2) |
-| Gold design and ERD | Not started |
+| Gold design and ERD | Designed 2026-12-14 (2.3), diagram in `Docs/02_goldDiagram.png` |
+| `03_silverToGold.ipynb` | Built 2026-12-14 |
 | SQL views and analysis | Not started |
 | `05_analytics.ipynb` | Not started |
 
@@ -674,17 +675,86 @@ form, so Silver needs no ERD rework.
 
 ## 2.3 Gold layer design
 
-*Not yet designed. To be completed before `03_silverToGold.ipynb` is written.*
+Gold is a small star schema built only for the four questions we chose to answer (1, 3, 6 and 9, see 3.3). It has one fact table and two dimension tables, saved as CSV files in `Gold/` and loaded into SQL Server.
 
-Intended shape: a star schema with `fact_filing` at the centre (one row per filing,
-surrogate keys to dimensions, the financial measures and the derived measures the
-questions need) surrounded by `dim_organization`, `dim_date`, `dim_form_type` and
-`dim_category`. Lookup meanings are folded into the dimensions so an analyst reaches
-any attribute in one join.
+![Gold star schema](02_goldDiagram.png)
 
-A clustered columnstore index on `fact_filing` is planned as the appropriate choice for
-an analytical fact table. At roughly 95,000 rows no measurable performance difference is
-expected, and this will be stated rather than claimed as a benefit.
+The diagram source is `Docs/02_goldDiagram.dbml`.
+
+```mermaid
+erDiagram
+    dim_organization ||--o{ fact_filing : "org_key"
+    dim_date ||--o{ fact_filing : "date_key"
+
+    fact_filing {
+        int filing_key PK
+        int org_key FK
+        int date_key FK
+        varchar form_name
+        varchar tax_prd
+        bigint revenue
+        bigint expenses
+        bigint surplus
+        bigint assets
+        bigint liabilities
+        bigint net_assets
+    }
+    dim_organization {
+        int org_key PK
+        varchar ein
+        varchar name
+        varchar city
+        varchar ntee_category
+        varchar ntee_category_name
+    }
+    dim_date {
+        int date_key PK
+        date calendar_date
+        int calendar_year
+        int calendar_month
+        int fiscal_year
+        int fiscal_quarter
+        int fiscal_period
+        varchar fiscal_period_name
+    }
+```
+
+| Table | One row is | Rows | Built from |
+| --- | --- | --- | --- |
+| `fact_filing` | one filing that has money figures | 35,066 | Silver `filing`, `form_type` |
+| `dim_organization` | one nonprofit with at least one such filing | 3,755 | Silver `organization`, `ntee_category` |
+| `dim_date` | one period-end date that a filing uses | 195 | Silver `calendar` |
+
+### What each table holds
+
+- `fact_filing` carries the four money figures every form type shares (`revenue`, `expenses`, `assets`, `liabilities`) and two worked-out columns: `surplus` (revenue minus expenses) and `net_assets` (assets minus liabilities). It also carries `form_name` and `tax_prd`, and points to the other two tables with `org_key` and `date_key`.
+- `dim_organization` carries the name, city and NTEE category name, so an analyst reaches them in one join.
+- `dim_date` carries the foundation's July-to-June fiscal year from the HR calendar. `date_key` is the date written as a number, such as `20240630`.
+
+### Which question each table answers
+
+| Question | Uses |
+| --- | --- |
+| Q1, largest by income and assets in the latest year | `fact_filing` (`revenue`, `assets`), `dim_organization` (name), `dim_date` (to find each latest year) |
+| Q3, deficits two or more years in a row | `fact_filing` (`revenue`, `expenses`), `dim_organization`, `dim_date` |
+| Q6, months of reserves | `fact_filing` (`net_assets`, `expenses`), `dim_organization` |
+| Q9, fiscal year and June year-end | `fact_filing`, `dim_date` (`fiscal_year`, `fiscal_period_name`, `calendar_month`) |
+
+### Why it is this small
+
+- **Only filings with figures.** The 22,392 filings with no financial data cannot answer any of the four questions, so they stay in Silver.
+- **Only organizations with such a filing.** That is 3,755 of the 7,957, because an organization with no figures never appears in any answer.
+- **Only the dates filings land on.** That is 195 of the calendar's 10,224. Every filing matches a calendar date, so no filing is orphaned (standard 12).
+- **No separate form type or category tables.** The form name sits inside `fact_filing` and the category name inside `dim_organization`. Four questions do not need more tables, and a smaller star is easier to explain and to query.
+- **Replaces the earlier plan.** The first sketch had four dimensions (`dim_organization`, `dim_date`, `dim_form_type`, `dim_category`). Two of them folded into the others for the reasons above.
+
+### Checks before writing
+
+The Gold build stops if a key repeats, if a filing has no organization or no date, or if a money figure is missing.
+
+Whether to add a clustered columnstore index on `fact_filing` is left to the SQL Server load step. At about 35,000 rows no measurable difference is expected, and that will be stated rather than claimed as a benefit.
+
+---
 
 ## 2.4 Folder structure
 
@@ -911,3 +981,4 @@ three IRS form types and eleven NTEE categories).
 | 2026-12-11 | Calendar ingestion built and run. `ingest_calendar` copies the file byte-for-byte into `Bronze/hr/<date>/calendar/` with an atomic write and ledgers its size and SHA-256. Recorded that the file carries a UTF-8 byte-order mark and must be read with `utf-8-sig` in Silver (1.6). Gave each source its own Bronze tree, corrected the folder diagram, and documented why `Bronze/hr/` is tracked while `Bronze/propublica/` is not (2.4). `config/config.toml` is now gitignored, with `config.example.toml` as the committed template. |
 | 2026-12-11 | Split the Silver build in two: `02a_bronzeToSilver.ipynb` for the ProPublica data and `02b_calendarToSilver.ipynb` for the HR calendar, as peers at one stage rather than steps in a chain. Scaffolded `02b` with the ten cleaning steps from 1.6, and flagged the open decision on the three absent calendar dates. Updated the architecture diagram, folder tree and build status. |
 | 2026-12-11 | Scaffolded `02a_bronzeToSilver.ipynb` with its twelve steps and a setup cell that gates on `checks.org_files_match` and `checks.full_run` rather than `complete`, as 2.5 requires. Corrected 1.4, which still described form-specific columns going into subtype tables after 2.2 chose a single wide table, and refreshed its column counts from the full pull (990 populates 67, not 68). Corrected quality standard 3 to the three-column key. Settled the three absent calendar dates: left as gaps, since all three fall mid-month and `tax_prd` is always a month-end, so standards 11 and 12 do not conflict (1.7). |
+| 2026-12-14 | Designed the Gold layer (2.3): one fact table, `fact_filing`, and two dimensions, `dim_organization` and `dim_date`, holding only what questions 1, 3, 6 and 9 need. Added the star diagram (`Docs/02_goldDiagram.png`, source `Docs/02_goldDiagram.dbml`). The earlier four-dimension sketch folded the form type and category tables into the fact and organization tables. Updated build status. |
